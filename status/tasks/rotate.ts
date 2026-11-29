@@ -1,8 +1,8 @@
 import {
   type ModuleServices,
   type TaskDefinition,
-  tryKeyLock,
   withKeyLock,
+  withTryKeyLock,
 } from "@lumi/module-kit";
 import {
   type ActivitiesOptions,
@@ -88,38 +88,35 @@ export const rotateTask: TaskDefinition = {
   cron: "* * * * *",
   timezone: "UTC",
   async handler(services) {
-    const release = await tryKeyLock(services, RotateLockKey, RotateLockTtlMs);
-    if (!release) return;
+    await withTryKeyLock(services, RotateLockKey, RotateLockTtlMs, async () => {
+      try {
+        const controller = await getActiveController(services);
+        if (
+          !controller ||
+          !services.modules.isEnabled(controller.guildId, ModuleName)
+        ) {
+          return;
+        }
 
-    try {
-      const controller = await getActiveController(services);
-      if (
-        !controller ||
-        !services.modules.isEnabled(controller.guildId, ModuleName)
-      ) {
-        return;
+        const now = Date.now();
+        if (now < controller.state.nextAt) return;
+
+        await withKeyLock(
+          services,
+          `${ModuleName}:${StateKey}:${controller.guildId}`,
+          async () => {
+            const state = await getState(services, controller.guildId);
+            if (!state.enabled || now < state.nextAt) return;
+
+            const entries = await getEntries(services, controller.guildId);
+            if (entries.length === 0) return;
+
+            await applyNext(services, controller.guildId, state, entries, now);
+          },
+        );
+      } catch (error) {
+        services.observability.logger.warn("status rotation failed", { error });
       }
-
-      const now = Date.now();
-      if (now < controller.state.nextAt) return;
-
-      await withKeyLock(
-        services,
-        `${ModuleName}:${StateKey}:${controller.guildId}`,
-        async () => {
-          const state = await getState(services, controller.guildId);
-          if (!state.enabled || now < state.nextAt) return;
-
-          const entries = await getEntries(services, controller.guildId);
-          if (entries.length === 0) return;
-
-          await applyNext(services, controller.guildId, state, entries, now);
-        },
-      );
-    } catch (error) {
-      services.observability.logger.warn("status rotation failed", { error });
-    } finally {
-      await release().catch(() => undefined);
-    }
+    });
   },
 };

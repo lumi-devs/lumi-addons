@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import type { ModuleServices } from "@lumi/module-kit";
+import { createMockModuleServices } from "@lumi/module-kit/testing";
 import {
   addSharedRole,
   getRoleByOwner,
@@ -9,21 +9,23 @@ import {
   type RoleRecord,
 } from "../data.js";
 
-function createMockServices(options?: {
+function createTestServices(options?: {
   delayMs?: number;
   failingCache?: boolean;
 }) {
-  const store = new Map<string, unknown>();
-  const cacheStore = new Map<string, { value: unknown; ttlMs: number }>();
   const warnings: Array<{ msg: string; meta: unknown }> = [];
   let moduleDataGetCalls = 0;
 
-  const keyFor = (
-    guildId: string,
-    moduleName: string,
-    targetId: string,
-    key: string,
-  ) => `${guildId}:${moduleName}:${targetId}:${key}`;
+  const base = createMockModuleServices({
+    moduleName: "booster-roles",
+    observability: {
+      logger: {
+        warn(msg: string, meta?: unknown) {
+          warnings.push({ msg, meta });
+        },
+      },
+    },
+  });
 
   const delay = async () => {
     if (options?.delayMs) {
@@ -31,75 +33,46 @@ function createMockServices(options?: {
     }
   };
 
-  const services = {
-    moduleName: "booster-roles",
-    observability: {
-      logger: {
-        warn(msg: string, meta?: unknown) {
-          warnings.push({ msg, meta });
-        },
-        info() {},
-        error() {},
-        debug() {},
-      },
+  const origModuleData = base.helpers.moduleData;
+  base.helpers.moduleData = {
+    ...origModuleData,
+    async get(guildId, moduleName, targetId, key) {
+      moduleDataGetCalls += 1;
+      await delay();
+      return origModuleData.get(guildId, moduleName, targetId, key);
     },
-    cache: {
-      async get(key: string) {
-        if (options?.failingCache) throw new Error("cache get boom");
-        return cacheStore.get(key)?.value ?? null;
-      },
-      async set(key: string, value: unknown, ttlMs: number) {
-        if (options?.failingCache) throw new Error("cache set boom");
-        cacheStore.set(key, { value, ttlMs });
-      },
-      async delete(...keys: string[]) {
-        if (options?.failingCache) throw new Error("cache delete boom");
-        for (const key of keys) cacheStore.delete(key);
-      },
+    async set(guildId, moduleName, targetId, key, value) {
+      await delay();
+      return origModuleData.set(guildId, moduleName, targetId, key, value);
     },
-    helpers: {
-      cache: {
-        distributed: false,
-      },
-      moduleData: {
-        async get(
-          guildId: string,
-          moduleName: string,
-          targetId: string,
-          key: string,
-        ) {
-          moduleDataGetCalls += 1;
-          await delay();
-          return store.get(keyFor(guildId, moduleName, targetId, key)) ?? null;
-        },
-        async set(
-          guildId: string,
-          moduleName: string,
-          targetId: string,
-          key: string,
-          value: unknown,
-        ) {
-          await delay();
-          store.set(keyFor(guildId, moduleName, targetId, key), value);
-        },
-        async delete(
-          guildId: string,
-          moduleName: string,
-          targetId: string,
-          key: string,
-        ) {
-          await delay();
-          return store.delete(keyFor(guildId, moduleName, targetId, key))
-            ? 1
-            : 0;
-        },
-      },
+    async delete(guildId, moduleName, targetId, key) {
+      await delay();
+      return origModuleData.delete(guildId, moduleName, targetId, key);
     },
-  } as unknown as ModuleServices;
+  };
+
+  if (options?.failingCache && base.cache) {
+    const origCache = base.cache;
+    base.cache = {
+      ...origCache,
+      async get() {
+        throw new Error("cache get boom");
+      },
+      async getOrLoad() {
+        throw new Error("cache getOrLoad boom");
+      },
+      async set() {
+        throw new Error("cache set boom");
+      },
+      async delete() {
+        throw new Error("cache delete boom");
+      },
+    };
+  }
 
   return {
-    services,
-    cacheStore,
+    services: base,
+    cache: base.cache!,
     warnings,
     getModuleDataGetCalls: () => moduleDataGetCalls,
   };
@@ -107,15 +80,15 @@ function createMockServices(options?: {
 
 describe("getRoleByOwner caching & negative caching", () => {
   it("negative-caches non-owners so repeated lookups do not hit moduleData", async () => {
-    const { services, cacheStore, getModuleDataGetCalls } =
-      createMockServices();
+    const { services, cache, getModuleDataGetCalls } = createTestServices();
 
     const first = await getRoleByOwner(services, "guild-1", "user-1");
     expect(first).toBeNull();
     expect(getModuleDataGetCalls()).toBe(1);
-    expect(cacheStore.get("booster-roles:owner:guild-1:user-1")?.value).toBe(
-      "__none__",
-    );
+    expect(await cache.has("booster-roles:owner:guild-1:user-1")).toBe(true);
+    expect(
+      await cache.get<string | null>("booster-roles:owner:guild-1:user-1"),
+    ).toBeNull();
 
     const second = await getRoleByOwner(services, "guild-1", "user-1");
     expect(second).toBeNull();
@@ -123,12 +96,10 @@ describe("getRoleByOwner caching & negative caching", () => {
   });
 
   it("invalidates negative cache when setRoleRecord is called on role creation", async () => {
-    const { services, cacheStore } = createMockServices();
+    const { services, cache } = createTestServices();
 
     expect(await getRoleByOwner(services, "guild-1", "user-2")).toBeNull();
-    expect(cacheStore.get("booster-roles:owner:guild-1:user-2")?.value).toBe(
-      "__none__",
-    );
+    expect(await cache.has("booster-roles:owner:guild-1:user-2")).toBe(true);
 
     const record: RoleRecord = {
       roleId: "role-2",
@@ -145,19 +116,18 @@ describe("getRoleByOwner caching & negative caching", () => {
   });
 
   it("logs cache errors via logger.warn instead of throwing or silently swallowing", async () => {
-    const { services, warnings } = createMockServices({ failingCache: true });
+    const { services, warnings } = createTestServices({ failingCache: true });
 
     const result = await getRoleByOwner(services, "guild-1", "user-3");
     expect(result).toBeNull();
-    expect(warnings.length).toBeGreaterThanOrEqual(2);
-    expect(warnings.some((w) => w.msg.includes("cache get failed"))).toBe(true);
-    expect(warnings.some((w) => w.msg.includes("cache set failed"))).toBe(true);
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]?.msg).toContain("cache getOrLoad failed");
   });
 });
 
 describe("UserRoleIndex locking", () => {
   it("serializes concurrent addSharedRole calls for the same (guildId, userId)", async () => {
-    const { services } = createMockServices({ delayMs: 10 });
+    const { services } = createTestServices({ delayMs: 10 });
 
     await Promise.all([
       addSharedRole(services, "guild-1", "user-1", "role-a"),
@@ -170,7 +140,7 @@ describe("UserRoleIndex locking", () => {
   });
 
   it("serializes concurrent addSharedRole and removeSharedRole without losing updates", async () => {
-    const { services } = createMockServices({ delayMs: 10 });
+    const { services } = createTestServices({ delayMs: 10 });
 
     await addSharedRole(services, "guild-1", "user-2", "role-1");
     await Promise.all([

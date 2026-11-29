@@ -34,24 +34,30 @@ function createMockServices(options?: {
     `${guildId}:${targetId}:${key}`;
 
   const cache: NonNullable<ModuleServices["cache"]> = {
-    async get(key) {
-      return cacheStore.has(key) ? (cacheStore.get(key) ?? null) : null;
+    async get<V = unknown>(key: string): Promise<V | null> {
+      return cacheStore.has(key) ? ((cacheStore.get(key) as V) ?? null) : null;
     },
     async has(key) {
       return cacheStore.has(key);
     },
-    async getOrLoad(key, _ttlMs, loader) {
+    async getOrLoad<V = unknown>(
+      key: string,
+      _ttlMs: number,
+      loader: () => Promise<V | null>,
+    ): Promise<V | null> {
       if (cacheStore.has(key)) {
-        return cacheStore.get(key) ?? null;
+        return (cacheStore.get(key) as V) ?? null;
       }
       const loaded = await loader();
       cacheStore.set(key, loaded);
       return loaded;
     },
-    async getMany(keys) {
-      const out = new Map<string, unknown>();
+    async getMany<V = unknown>(
+      keys: readonly string[],
+    ): Promise<Map<string, V | null>> {
+      const out = new Map<string, V | null>();
       for (const k of keys) {
-        out.set(k, cacheStore.has(k) ? (cacheStore.get(k) ?? null) : null);
+        out.set(k, cacheStore.has(k) ? ((cacheStore.get(k) as V) ?? null) : null);
       }
       return out;
     },
@@ -104,6 +110,21 @@ function createMockServices(options?: {
           moduleDataGetCalls += 1;
           const fullKey = dataKey(guildId, targetId, key);
           return (store.has(fullKey) ? store.get(fullKey) : null) as T | null;
+        },
+        async getMany<T>(
+          guildId: string,
+          _mod: string,
+          targetId: string,
+          keys: readonly string[],
+        ) {
+          const result: Record<string, T | null> = {};
+          for (const key of keys) {
+            const fullKey = dataKey(guildId, targetId, key);
+            result[key] = (store.has(fullKey) ? store.get(fullKey) : null) as
+              | T
+              | null;
+          }
+          return result;
         },
         async set(
           guildId: string,

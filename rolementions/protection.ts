@@ -1,4 +1,11 @@
-import { canManageRole, withKeyLock, type ModuleServices } from "@lumi/module-kit";
+import {
+  canManageRole,
+  resolveBotMember,
+  resolveManageableRole,
+  withKeyLock,
+  type ModuleServices,
+} from "@lumi/module-kit";
+export { resolveManageableRole };
 import { type CardReply, noPingCard } from "@lumi/ui";
 import type { Guild, Role } from "discord.js";
 import { ModuleName } from "./config.js";
@@ -48,10 +55,8 @@ async function resolveRole(guild: Guild, roleId: string): Promise<Role | null> {
 }
 
 async function checkRole(guild: Guild, role: Role): Promise<RoleCheck> {
-  if (!guild.members.me) {
-    await guild.members.fetchMe().catch(() => null);
-  }
-  const check = canManageRole(guild, role);
+  const me = await resolveBotMember(guild);
+  const check = canManageRole(guild, role, me);
   if (!check.ok) {
     return {
       ok: false,
@@ -59,15 +64,6 @@ async function checkRole(guild: Guild, role: Role): Promise<RoleCheck> {
     };
   }
   return { ok: true, role };
-}
-
-export async function resolveManageableRole(
-  guild: Guild,
-  roleId: string,
-): Promise<RoleCheck> {
-  const role = await resolveRole(guild, roleId);
-  if (!role) return { ok: false, reason: "That role no longer exists." };
-  return checkRole(guild, role);
 }
 
 async function restoreBlockLocked(

@@ -1,9 +1,10 @@
 import {
+  canManageMember,
   canManageRole,
   type ModuleServices,
-  withKeyLock,
+  withCoalescedKeyLock,
 } from "@lumi/module-kit";
-import { type Guild, type GuildMember, PermissionFlagsBits } from "discord.js";
+import type { Guild, GuildMember } from "discord.js";
 import { getGranted, listRules, ModuleName, setGranted } from "./data.js";
 import { matchRuleRoles, type ActivitySnapshot } from "./logic.js";
 
@@ -36,14 +37,6 @@ export function roleAvailability(
     };
   }
   return { ok: true, missing: false, reason: "" };
-}
-
-function canManageMember(guild: Guild, member: GuildMember): boolean {
-  if (member.user.bot) return false;
-  const me = guild.members.me;
-  if (!me || member.id === me.id) return false;
-  if (!me.permissions.has(PermissionFlagsBits.ManageRoles)) return false;
-  return member.roles.highest.position < me.roles.highest.position;
 }
 
 function logRoleFailure(
@@ -93,7 +86,7 @@ async function reconcileOnce(
   const added: string[] = [];
   const removed: string[] = [];
   const skipped: string[] = [];
-  const manager = canManageMember(guild, member);
+  const manager = canManageMember(guild, member).ok;
   const beforeKey = [...grantedBefore].sort().join(":");
 
   for (const roleId of grantedBefore) {
@@ -149,79 +142,18 @@ async function reconcileOnce(
   return { matched, added, removed, skipped };
 }
 
-interface PendingReconcile {
-  activities: readonly ActivitySnapshot[];
-  promise: Promise<ReconcileOutcome>;
-}
-
-const activeReconciles = new Map<string, Promise<ReconcileOutcome>>();
-const pendingReconciles = new Map<string, PendingReconcile>();
-
-function runLockedReconcile(
-  services: ModuleServices,
-  guild: Guild,
-  member: GuildMember,
-  activities: readonly ActivitySnapshot[],
-): Promise<ReconcileOutcome> {
-  const lockKey = `${ModuleName}:reconcile:${guild.id}:${member.id}`;
-  return withKeyLock(services, lockKey, () =>
-    reconcileOnce(services, guild, member, activities),
-  );
-}
-
 export function reconcileMember(
   services: ModuleServices,
   guild: Guild,
   member: GuildMember,
   activities: readonly ActivitySnapshot[],
 ): Promise<ReconcileOutcome> {
-  const key = `${guild.id}:${member.id}`;
-  const active = activeReconciles.get(key);
-  if (!active) {
-    const promise = runLockedReconcile(
-      services,
-      guild,
-      member,
-      activities,
-    ).finally(() => {
-      if (activeReconciles.get(key) === promise) {
-        activeReconciles.delete(key);
-      }
-    });
-    activeReconciles.set(key, promise);
-    return promise;
-  }
-
-  const existingPending = pendingReconciles.get(key);
-  if (existingPending) {
-    existingPending.activities = activities;
-    return existingPending.promise;
-  }
-
-  const pending: PendingReconcile = {
+  const lockKey = `${ModuleName}:reconcile:${guild.id}:${member.id}`;
+  return withCoalescedKeyLock(
+    lockKey,
     activities,
-    promise: Promise.resolve(EmptyOutcome),
-  };
-  const nextPromise = active
-    .catch(() => undefined)
-    .then(() => {
-      if (pendingReconciles.get(key) === pending) {
-        pendingReconciles.delete(key);
-      }
-      const run = runLockedReconcile(
-        services,
-        guild,
-        member,
-        pending.activities,
-      ).finally(() => {
-        if (activeReconciles.get(key) === run) {
-          activeReconciles.delete(key);
-        }
-      });
-      activeReconciles.set(key, run);
-      return run;
-    });
-  pending.promise = nextPromise;
-  pendingReconciles.set(key, pending);
-  return nextPromise;
+    (latestActivities) =>
+      reconcileOnce(services, guild, member, latestActivities),
+    services,
+  );
 }

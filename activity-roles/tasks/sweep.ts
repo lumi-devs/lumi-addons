@@ -1,6 +1,7 @@
-import type {
-  ModuleServices,
-  TaskDefinition,
+import {
+  type ModuleServices,
+  type TaskDefinition,
+  withTryKeyLock,
 } from "@lumi/module-kit";
 import type { Guild } from "discord.js";
 import {
@@ -27,60 +28,62 @@ export async function sweepGuild(
     return { checked: 0, changed: 0 };
   }
   const lockKey = `${ModuleName}:sweep:${guild.id}`;
-  const acquired = await services.helpers.cache
-    .setNx(lockKey, "1", SweepLockTtlMs)
-    .catch(() => false);
-  if (!acquired) return { checked: 0, changed: 0 };
-
-  try {
-    const [rules, grantedTargets] = await Promise.all([
-      listRules(services, guild.id),
-      listGrantedTargets(services, guild.id),
-    ]);
-    if (rules.length === 0 && grantedTargets.length === 0) {
-      return { checked: 0, changed: 0 };
-    }
-
-    const members = await guild.members
-      .fetch({ withPresences: true })
-      .catch(() => null);
-    if (!members) return { checked: 0, changed: 0 };
-
-    const granted = new Set(grantedTargets);
-    let checked = 0;
-    let changed = 0;
-
-    for (const member of members.values()) {
-      if (member.user.bot) continue;
-      const presence = member.presence;
-      if (!presence && !granted.has(member.id)) continue;
-      checked++;
-      try {
-        const outcome = await reconcileMember(
-          services,
-          guild,
-          member,
-          presence ? activitiesFromPresence(presence) : [],
-        );
-        if (outcome.added.length > 0 || outcome.removed.length > 0) changed++;
-      } catch (error) {
-        services.observability.logger.warn("activity role sweep member failed", {
-          guildId: guild.id,
-          userId: member.id,
-          error: error instanceof Error ? error.message : String(error),
-        });
+  const locked = await withTryKeyLock(
+    services,
+    lockKey,
+    SweepLockTtlMs,
+    async () => {
+      const [rules, grantedTargets] = await Promise.all([
+        listRules(services, guild.id),
+        listGrantedTargets(services, guild.id),
+      ]);
+      if (rules.length === 0 && grantedTargets.length === 0) {
+        return { checked: 0, changed: 0 };
       }
-    }
 
-    for (const userId of granted) {
-      if (members.has(userId)) continue;
-      await clearGranted(services, guild.id, userId).catch(() => 0);
-    }
+      const members = await guild.members
+        .fetch({ withPresences: true })
+        .catch(() => null);
+      if (!members) return { checked: 0, changed: 0 };
 
-    return { checked, changed };
-  } finally {
-    await services.helpers.cache.del(lockKey).catch(() => undefined);
-  }
+      const granted = new Set(grantedTargets);
+      let checked = 0;
+      let changed = 0;
+
+      for (const member of members.values()) {
+        if (member.user.bot) continue;
+        const presence = member.presence;
+        if (!presence && !granted.has(member.id)) continue;
+        checked++;
+        try {
+          const outcome = await reconcileMember(
+            services,
+            guild,
+            member,
+            presence ? activitiesFromPresence(presence) : [],
+          );
+          if (outcome.added.length > 0 || outcome.removed.length > 0) changed++;
+        } catch (error) {
+          services.observability.logger.warn(
+            "activity role sweep member failed",
+            {
+              guildId: guild.id,
+              userId: member.id,
+              error: error instanceof Error ? error.message : String(error),
+            },
+          );
+        }
+      }
+
+      for (const userId of granted) {
+        if (members.has(userId)) continue;
+        await clearGranted(services, guild.id, userId).catch(() => 0);
+      }
+
+      return { checked, changed };
+    },
+  );
+  return locked.acquired ? locked.result : { checked: 0, changed: 0 };
 }
 
 export const sweepTask: TaskDefinition = {

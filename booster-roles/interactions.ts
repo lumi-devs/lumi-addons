@@ -1,4 +1,9 @@
-import { type ModuleServices, requireGuildId } from "@lumi/module-kit";
+import {
+  type ModuleServices,
+  requireGuildId,
+  resolveGuild,
+  resolveMember,
+} from "@lumi/module-kit";
 import {
   cardCreateOptions,
   ephemeralCard,
@@ -24,7 +29,6 @@ import { Ids, parseInteractionId } from "./ids.js";
 import {
   createBoosterRole,
   deleteBoosterRole,
-  fetchMember,
   fetchRole,
   isEligible,
   loadOwnedRole,
@@ -33,7 +37,6 @@ import {
   recolorBoosterRole,
   removeShareFromRole,
   renameBoosterRole,
-  resolveGuild,
   shareRoleWithMember,
   type OwnedRole,
 } from "./roles.js";
@@ -126,7 +129,7 @@ async function handleCreateModal(
   await deferEphemeral(interaction);
   const guild = await resolveGuild(services, guildId);
   const member = guild
-    ? await fetchMember(guild, interaction.user.id)
+    ? await resolveMember(guild, interaction.user.id)
     : null;
   if (!guild || !member || !isEligible(member, config)) {
     await interaction.editReply(
@@ -275,7 +278,7 @@ async function handleManageShares(
 
   const options: ShareOption[] = [];
   for (const memberId of owned.record.shares.slice(0, 25)) {
-    const member = await fetchMember(guild, memberId);
+    const member = await resolveMember(guild, memberId);
     options.push({
       label: member?.user.username ?? memberId,
       value: memberId,
@@ -466,7 +469,7 @@ export async function handleBoosterRoleInteraction(
         if (!interaction.isButton()) return;
         const guild = await resolveGuild(services, guildId);
         const member = guild
-          ? await fetchMember(guild, interaction.user.id)
+          ? await resolveMember(guild, interaction.user.id)
           : null;
         if (!member || !isEligible(member, config)) {
           await interaction.reply(
@@ -703,7 +706,7 @@ export async function handleBoosterRoleInteraction(
         const page = Number.parseInt(parsed.rest[1] ?? "0", 10);
         const guild = await resolveGuild(services, guildId);
         const member = guild
-          ? await fetchMember(guild, interaction.user.id)
+          ? await resolveMember(guild, interaction.user.id)
           : null;
         await interaction.editReply(
           ephemeralCard(
@@ -749,7 +752,7 @@ export async function handleBoosterRoleInteraction(
         }));
         const guild = await resolveGuild(services, guildId);
         const member = guild
-          ? await fetchMember(guild, interaction.user.id)
+          ? await resolveMember(guild, interaction.user.id)
           : null;
         if (member && isEligible(member, config)) {
           await interaction.editReply(
@@ -824,7 +827,7 @@ export async function handleBoosterRoleInteraction(
         }));
         const guild = await resolveGuild(services, guildId);
         const member = guild
-          ? await fetchMember(guild, interaction.user.id)
+          ? await resolveMember(guild, interaction.user.id)
           : null;
         await interaction.editReply(
           ephemeralCard(

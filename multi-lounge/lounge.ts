@@ -1,7 +1,11 @@
-import { type ModuleServices, withKeyLock } from "@lumi/module-kit";
+import {
+  isDiscordErrorCode,
+  type ModuleServices,
+  resolveGuild,
+  withKeyLock,
+} from "@lumi/module-kit";
 import {
   ChannelType,
-  DiscordAPIError,
   type Guild,
   type GuildMember,
   type OverwriteData,
@@ -39,16 +43,6 @@ export interface BaseOccupancy {
   extras: ExtraOccupancy[];
 }
 
-async function resolveGuild(
-  services: ModuleServices,
-  guildId: string,
-): Promise<Guild | null> {
-  return (
-    services.client.guilds.cache.get(guildId) ??
-    (await services.client.guilds.fetch(guildId).catch(() => null))
-  );
-}
-
 async function resolveVoiceChannel(
   guild: Guild,
   channelId: string,
@@ -62,7 +56,7 @@ async function resolveVoiceChannel(
     if (!channel || channel.type !== ChannelType.GuildVoice) return null;
     return channel;
   } catch (error) {
-    if (error instanceof DiscordAPIError && error.code === 10003) return null;
+    if (isDiscordErrorCode(error, 10003)) return null;
     throw error;
   }
 }

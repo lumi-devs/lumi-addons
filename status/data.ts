@@ -89,11 +89,11 @@ export async function getEntries(
 
   if (!services.cache) return load();
   return (
-    ((await services.cache.getOrLoad(
+    (await services.cache.getOrLoad<StatusEntry[]>(
       entriesCacheKey(guildId),
       CacheTtlMs,
       load,
-    )) as StatusEntry[] | null) ?? []
+    )) ?? []
   );
 }
 
@@ -126,11 +126,11 @@ export async function getState(
 
   if (!services.cache) return load();
   return (
-    ((await services.cache.getOrLoad(
+    (await services.cache.getOrLoad<RotationState>(
       stateCacheKey(guildId),
       CacheTtlMs,
       load,
-    )) as RotationState | null) ?? defaultState()
+    )) ?? defaultState()
   );
 }
 
@@ -165,11 +165,11 @@ export async function getActiveController(
   };
 
   const cached = services.cache
-    ? ((await services.cache.getOrLoad(
+    ? await services.cache.getOrLoad<CachedController>(
         ControllerCacheKey,
         CacheTtlMs,
         load,
-      )) as CachedController | null)
+      )
     : await load();
 
   const controller = cached?.controller ?? null;
@@ -179,11 +179,11 @@ export async function getActiveController(
   ) {
     await services.cache?.delete(ControllerCacheKey);
     const refreshed = services.cache
-      ? ((await services.cache.getOrLoad(
+      ? await services.cache.getOrLoad<CachedController>(
           ControllerCacheKey,
           CacheTtlMs,
           load,
-        )) as CachedController | null)
+        )
       : await load();
     return refreshed?.controller ?? null;
   }

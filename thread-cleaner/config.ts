@@ -16,13 +16,7 @@ export async function getConfig(
   services: ModuleServices,
   guildId: string,
 ): Promise<Config> {
-  try {
-    return await readTypedConfig(services, ConfigSchema, ConfigKey, guildId);
-  } catch (error) {
-    services.observability.logger.warn(
-      "thread-cleaner config invalid or unreadable, using defaults",
-      { guildId, error },
-    );
-    return { ...DefaultConfig };
-  }
+  return readTypedConfig(services, ConfigSchema, ConfigKey, guildId, {
+    fallback: { ...DefaultConfig },
+  });
 }

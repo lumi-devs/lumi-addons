@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import type { ModuleServices } from "@lumi/module-kit";
+import { createMockModuleServices } from "@lumi/module-kit/testing";
 import { statusCommand } from "../commands/status.js";
 import {
   defaultState,
@@ -10,7 +10,6 @@ import {
   type RotationState,
   saveEntries,
   saveState,
-  StateKey,
   type StatusEntry,
 } from "../data.js";
 import { applyNext, rotateTask } from "../tasks/rotate.js";
@@ -20,8 +19,6 @@ function createTestServices(options?: {
   takeLockResult?: boolean;
   onList?: () => void;
 }) {
-  const store = new Map<string, unknown>();
-  const cacheMap = new Map<string, unknown>();
   const lockCalls: Array<{
     op: "takeLock" | "release";
     key: string;
@@ -30,115 +27,72 @@ function createTestServices(options?: {
   const presenceCalls: unknown[] = [];
   const enabledGuilds = new Set(options?.enabledGuilds ?? ["guild-1"]);
 
-  const storeKey = (guildId: string, key: string) => `${guildId}:${key}`;
-
-  const services = {
+  const services = createMockModuleServices({
+    moduleName: ModuleName,
     client: {
       guilds: {
         cache: {
           size: 2,
-          reduce: (fn: (acc: number, g: { memberCount: number }) => number, init: number) =>
-            [{ memberCount: 10 }, { memberCount: 15 }].reduce(fn, init),
+          reduce: (
+            fn: (acc: number, g: { memberCount: number }) => number,
+            init: number,
+          ) => [{ memberCount: 10 }, { memberCount: 15 }].reduce(fn, init),
         },
-      },
+      } as never,
       user: {
         setPresence(payload: unknown) {
           presenceCalls.push(payload);
         },
-      },
+      } as never,
     },
     modules: {
       isEnabled(guildId: string, moduleName: string) {
         return moduleName === ModuleName && enabledGuilds.has(guildId);
       },
     },
-    observability: {
-      logger: {
-        warn() {},
-        info() {},
-        error() {},
-        debug() {},
-      },
-    },
-    cache: {
-      async get(key: string) {
-        return cacheMap.get(key) ?? null;
-      },
-      async has(key: string) {
-        return cacheMap.has(key);
-      },
-      async getOrLoad(
-        key: string,
-        _ttlMs: number,
-        loader: () => Promise<unknown>,
-      ) {
-        if (cacheMap.has(key)) return cacheMap.get(key) ?? null;
-        const value = await loader();
-        if (value !== null && value !== undefined) {
-          cacheMap.set(key, value);
-        }
-        return value ?? null;
-      },
-      async set(key: string, value: unknown) {
-        cacheMap.set(key, value);
-      },
-      async delete(...keys: string[]) {
-        for (const key of keys) cacheMap.delete(key);
-      },
-      async clear() {
-        cacheMap.clear();
-      },
-    },
-    helpers: {
-      cache: {
-        distributed: true,
-        async takeLock(key: string, ttlMs: number) {
-          lockCalls.push({ op: "takeLock", key, ttlMs });
-          if (options?.takeLockResult === false) return null;
-          return async () => {
-            lockCalls.push({ op: "release", key });
-          };
-        },
-      },
-      moduleData: {
-        async get<T>(
-          guildId: string,
-          _moduleName: string,
-          _targetId: string,
-          key: string,
-        ): Promise<T | null> {
-          return (store.get(storeKey(guildId, key)) as T | undefined) ?? null;
-        },
-        async set(
-          guildId: string,
-          _moduleName: string,
-          _targetId: string,
-          key: string,
-          value: unknown,
-        ) {
-          store.set(storeKey(guildId, key), value);
-        },
-        async list<T>(filter: {
-          moduleName: string;
-          targetId?: string;
-          key?: string;
-        }): Promise<Array<{ guildId: string; value: T }>> {
-          options?.onList?.();
-          const results: Array<{ guildId: string; value: T }> = [];
-          const suffix = `:${filter.key ?? StateKey}`;
-          for (const [k, v] of store.entries()) {
-            if (k.endsWith(suffix)) {
-              const guildId = k.slice(0, -suffix.length);
-              results.push({ guildId, value: v as T });
-            }
-          }
-          return results;
-        },
-      },
-    },
-  } as unknown as ModuleServices;
+  });
 
-  return { services, store, cacheMap, lockCalls, presenceCalls, enabledGuilds };
+  const cacheHelper = services.helpers.cache;
+  (cacheHelper as { distributed: boolean }).distributed = true;
+  cacheHelper.takeLock = async (key: string, ttlMs: number) => {
+    lockCalls.push({ op: "takeLock", key, ttlMs });
+    if (options?.takeLockResult === false) return null;
+    return async () => {
+      lockCalls.push({ op: "release", key });
+    };
+  };
+
+  const md = services.helpers.moduleData;
+  const knownGuilds = new Set<string>();
+  const origSet = md.set.bind(md);
+  md.set = async (
+    guildId: string,
+    moduleName: string,
+    targetId: string,
+    key: string,
+    value: unknown,
+    opts?: { ttlMs?: number },
+  ) => {
+    knownGuilds.add(guildId);
+    return origSet(guildId, moduleName, targetId, key, value, opts);
+  };
+  const origList = md.list.bind(md);
+  md.list = async <T>(query: Parameters<typeof origList>[0]) => {
+    options?.onList?.();
+    if (query.guildId !== undefined) {
+      return origList<T>(query);
+    }
+    const rows: Awaited<ReturnType<typeof origList<T>>> = [];
+    for (const guildId of knownGuilds) {
+      const guildRows = await origList<T>({ ...query, guildId });
+      for (const row of guildRows) {
+        rows.push({ ...row, guildId });
+      }
+    }
+    return rows;
+  };
+
+  return { services, lockCalls, presenceCalls, enabledGuilds };
 }
 
 function createInteraction(options: {
@@ -164,7 +118,7 @@ function createInteraction(options: {
 
 describe("status caching and invalidation", () => {
   it("caches entries and state and invalidates on save", async () => {
-    const { services, cacheMap } = createTestServices();
+    const { services } = createTestServices();
     const entry: StatusEntry = {
       id: 1,
       text: "Hello {guilds}",
@@ -173,10 +127,10 @@ describe("status caching and invalidation", () => {
     };
 
     expect(await getEntries(services, "guild-1")).toEqual([]);
-    expect(cacheMap.has(`${ModuleName}:cache:entries:guild-1`)).toBe(true);
+    expect(await services.cache!.has(`${ModuleName}:cache:entries:guild-1`)).toBe(true);
 
     await saveEntries(services, "guild-1", [entry]);
-    expect(cacheMap.has(`${ModuleName}:cache:entries:guild-1`)).toBe(false);
+    expect(await services.cache!.has(`${ModuleName}:cache:entries:guild-1`)).toBe(false);
     expect(await getEntries(services, "guild-1")).toEqual([entry]);
 
     const nextState: RotationState = {
@@ -186,8 +140,8 @@ describe("status caching and invalidation", () => {
       nextAt: 2_000,
     };
     await saveState(services, "guild-1", nextState);
-    expect(cacheMap.has(`${ModuleName}:cache:state:guild-1`)).toBe(false);
-    expect(cacheMap.has(`${ModuleName}:cache:controller`)).toBe(false);
+    expect(await services.cache!.has(`${ModuleName}:cache:state:guild-1`)).toBe(false);
+    expect(await services.cache!.has(`${ModuleName}:cache:controller`)).toBe(false);
     expect(await getState(services, "guild-1")).toEqual(nextState);
   });
 

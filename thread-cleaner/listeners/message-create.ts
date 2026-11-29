@@ -1,9 +1,5 @@
-import {
-  withKeyLock,
-  type ListenerDefinition,
-  type ModuleServices,
-} from "@lumi/module-kit";
-import { Events, type Message } from "discord.js";
+import { defineListener, withKeyLock } from "@lumi/module-kit";
+import { Events } from "discord.js";
 import { getConfig } from "../config.js";
 import {
   ExtensionMarkerTtlMs,
@@ -16,9 +12,9 @@ import {
   type ThreadState,
 } from "../state.js";
 
-export const messageCreateListener = {
+export const messageCreateListener = defineListener({
   event: Events.MessageCreate,
-  async handler(message: Message, services: ModuleServices) {
+  async handler(message, services) {
     if (!message.inGuild() || !message.channel.isThread()) return;
 
     const guildId = message.guildId;
@@ -51,4 +47,4 @@ export const messageCreateListener = {
         });
     });
   },
-} satisfies ListenerDefinition;
+});

@@ -119,12 +119,12 @@ export async function getGranted(
     );
 
   if (!services.cache) return load();
-  return (await services.cache.getOrLoad(
+  return services.cache.getOrLoad<GrantedRecord>(
     grantedCacheKey(guildId, userId),
     GrantedTtlMs,
     load,
     { negativeTtlMs: GrantedNegativeTtlMs },
-  )) as GrantedRecord | null;
+  );
 }
 
 export async function listGrantedUserIds(

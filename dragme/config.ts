@@ -15,16 +15,7 @@ export async function getConfig(
   services: ModuleServices,
   guildId: string,
 ): Promise<DragmeConfig> {
-  try {
-    return await readTypedConfig(services, ConfigSchema, ConfigKey, guildId);
-  } catch (error) {
-    services.observability.logger.warn(
-      "dragme config read failed, using defaults",
-      {
-        guildId,
-        error,
-      },
-    );
-    return ConfigSchema.parse({});
-  }
+  return readTypedConfig(services, ConfigSchema, ConfigKey, guildId, {
+    fallback: ConfigSchema.parse({}),
+  });
 }

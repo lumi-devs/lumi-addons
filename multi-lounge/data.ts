@@ -58,24 +58,18 @@ export async function getConfig(
   services: ModuleServices,
   guildId: string,
 ): Promise<Config | null> {
-  try {
-    const parsed = await readTypedConfig(
-      services,
-      ConfigSchema,
-      ConfigKey,
-      guildId,
-    );
-    return {
-      ...parsed,
-      baseChannelIds: [...new Set(parsed.baseChannelIds)],
-    };
-  } catch (error) {
-    services.observability.logger.warn(
-      "multi-lounge config read/validation failed",
-      { guildId, error },
-    );
-    return null;
-  }
+  const parsed = await readTypedConfig<Config | null>(
+    services,
+    ConfigSchema,
+    ConfigKey,
+    guildId,
+    { fallback: null },
+  );
+  if (!parsed) return null;
+  return {
+    ...parsed,
+    baseChannelIds: [...new Set(parsed.baseChannelIds)],
+  };
 }
 
 function groupKey(baseId: string): string {

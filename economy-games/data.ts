@@ -1,6 +1,12 @@
 import { randomInt } from "node:crypto";
 import type { ModuleServices } from "@lumi/module-kit";
-import { canManageRole, readTypedConfig, tryKeyLock } from "@lumi/module-kit";
+import {
+  canManageRole,
+  claimCooldown as claimKitCooldown,
+  type CooldownClaimResult,
+  readTypedConfig,
+  tryKeyLock,
+} from "@lumi/module-kit";
 import type { Guild, GuildMember, Role } from "discord.js";
 import { z } from "zod";
 
@@ -32,25 +38,19 @@ export const ConfigSchema = z.object({
 
 export type EconomyGamesConfig = z.infer<typeof ConfigSchema>;
 
+const DefaultConfig: EconomyGamesConfig = ConfigSchema.parse({});
+
 export async function getConfig(
   services: ModuleServices,
   guildId: string,
 ): Promise<EconomyGamesConfig> {
-  let config: EconomyGamesConfig;
-  try {
-    config = await readTypedConfig(
-      services,
-      ConfigSchema,
-      ConfigKey,
-      guildId,
-    );
-  } catch (error) {
-    services.observability.logger.warn("failed to read economy-games config", {
-      guildId,
-      error,
-    });
-    config = ConfigSchema.parse({});
-  }
+  const config = await readTypedConfig(
+    services,
+    ConfigSchema,
+    ConfigKey,
+    guildId,
+    { fallback: DefaultConfig },
+  );
   return {
     ...config,
     blackjackMax: Math.max(config.blackjackMin, config.blackjackMax),
@@ -77,8 +77,6 @@ export function formatMoney(amount: bigint): string {
   return `🪙 ${amount}`;
 }
 
-const LocalCooldowns = new Map<string, number>();
-
 export function userLockKey(
   kind: string,
   guildId: string,
@@ -102,50 +100,15 @@ export async function withLock<T>(
   }
 }
 
-export interface CooldownClaim {
-  ok: boolean;
-  expiresAt: number;
-}
-
 export async function claimCooldown(
   services: ModuleServices,
   guildId: string,
   userId: string,
   kind: string,
   ms: number,
-): Promise<CooldownClaim> {
-  const now = Date.now();
-  const duration = Math.floor(ms);
-  if (!Number.isFinite(duration) || duration <= 0) {
-    return { ok: true, expiresAt: now };
-  }
-  const expiresAt = now + duration;
+): Promise<CooldownClaimResult> {
   const key = `${ModuleName}:cooldown:${guildId}:${userId}:${kind}`;
-  const cache = services.helpers.cache;
-  if (!cache.distributed) {
-    if (LocalCooldowns.size > 1_000) {
-      for (const [entryKey, expiry] of LocalCooldowns) {
-        if (expiry <= now) LocalCooldowns.delete(entryKey);
-      }
-    }
-    const existing = LocalCooldowns.get(key);
-    if (existing !== undefined && existing > now) {
-      return { ok: false, expiresAt: existing };
-    }
-    LocalCooldowns.set(key, expiresAt);
-    return { ok: true, expiresAt };
-  }
-  const claimed = await cache
-    .setNx(key, String(expiresAt), duration)
-    .catch(() => false);
-  if (claimed) return { ok: true, expiresAt };
-
-  const raw = await cache.getString(key).catch(() => null);
-  const stored = raw === null ? Number.NaN : Number(raw);
-  return {
-    ok: false,
-    expiresAt: Number.isFinite(stored) && stored > now ? stored : expiresAt,
-  };
+  return claimKitCooldown(services, key, Math.floor(ms));
 }
 
 export interface JailRecord {
@@ -924,24 +887,15 @@ export async function reserveStock(
   stock: number | null,
 ): Promise<boolean> {
   if (stock === null) return true;
-  const sold = await services.helpers.moduleData.incr(
+  const { ok } = await services.helpers.moduleData.incrBounded(
     guildId,
     ModuleName,
     "_",
     stockKey(name),
     1,
+    { max: stock },
   );
-  if (sold > stock) {
-    await services.helpers.moduleData.incr(
-      guildId,
-      ModuleName,
-      "_",
-      stockKey(name),
-      -1,
-    );
-    return false;
-  }
-  return true;
+  return ok;
 }
 
 export async function releaseStock(
@@ -982,24 +936,15 @@ export async function consumeInventory(
   userId: string,
   name: string,
 ): Promise<number> {
-  const remaining = await services.helpers.moduleData.incr(
+  const { ok, value } = await services.helpers.moduleData.incrBounded(
     guildId,
     ModuleName,
     userId,
     inventoryKey(name),
     -1,
+    { min: 0 },
   );
-  if (remaining < 0) {
-    await services.helpers.moduleData.incr(
-      guildId,
-      ModuleName,
-      userId,
-      inventoryKey(name),
-      1,
-    );
-    return -1;
-  }
-  return remaining;
+  return ok ? value : -1;
 }
 
 export async function getInventoryCount(

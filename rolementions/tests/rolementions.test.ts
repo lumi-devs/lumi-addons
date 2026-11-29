@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import type { ModuleServices } from "@lumi/module-kit";
+import { createMockModuleServices } from "@lumi/module-kit/testing";
 import { PermissionFlagsBits, type Guild, type Role } from "discord.js";
 import {
   ConfigSchema,
@@ -21,9 +21,11 @@ function createMockServices(options: {
   configError?: Error;
   withCache?: boolean;
 } = {}) {
-  const dataStore = new Map<string, unknown>();
-  const cacheStore = new Map<string, unknown>();
   const cacheOptionsLog: Array<{ key: string; negativeTtlMs?: number }> = [];
+  const incrOptionsLog: Array<{
+    roleId: string;
+    ttlMs?: number;
+  }> = [];
   let storedConfig: unknown = options.config ?? {};
   let configReads = 0;
   let dataGetCalls = 0;
@@ -31,25 +33,9 @@ function createMockServices(options: {
   let dataIncrCalls = 0;
   let lockCalls = 0;
 
-  const keyOf = (guildId: string, targetId: string, key: string) =>
-    `${guildId}:${targetId}:${key}`;
-
-  const services = {
+  const services = createMockModuleServices({
     moduleName: ModuleName,
-    modules: {
-      isEnabled: () => true,
-    },
-    observability: {
-      logger: {
-        warn: () => undefined,
-        error: () => undefined,
-      },
-    },
-    client: {
-      channels: {
-        fetch: async () => null,
-      },
-    },
+    ...(options.withCache === false ? { cache: undefined } : {}),
     moduleConfig: {
       read: async () => {
         configReads += 1;
@@ -65,93 +51,85 @@ function createMockServices(options: {
         storedConfig = value;
       },
     },
-    cache: options.withCache
-      ? {
-          getOrLoad: async (
-            key: string,
-            _ttlMs: number,
-            loader: () => Promise<unknown>,
-            opts?: { negativeTtlMs?: number },
-          ) => {
-            cacheOptionsLog.push({
-              key,
-              ...(opts?.negativeTtlMs !== undefined
-                ? { negativeTtlMs: opts.negativeTtlMs }
-                : {}),
-            });
-            if (cacheStore.has(key)) return cacheStore.get(key);
-            const value = await loader();
-            cacheStore.set(key, value);
-            return value;
-          },
-          delete: async (key: string) => {
-            return cacheStore.delete(key);
-          },
-        }
-      : undefined,
-    helpers: {
-      cache: {
-        distributed: false,
-        takeLock: async () => {
-          lockCalls += 1;
-          return null;
-        },
-      },
-      moduleData: {
-        get: async <T>(
-          guildId: string,
-          _moduleName: string,
-          targetId: string,
-          key: string,
-        ): Promise<T | null> => {
-          dataGetCalls += 1;
-          return (dataStore.get(keyOf(guildId, targetId, key)) as T) ?? null;
-        },
-        set: async (
-          guildId: string,
-          _moduleName: string,
-          targetId: string,
-          key: string,
-          value: unknown,
-        ) => {
-          dataSetCalls += 1;
-          dataStore.set(keyOf(guildId, targetId, key), value);
-        },
-        delete: async (
-          guildId: string,
-          _moduleName: string,
-          targetId: string,
-          key: string,
-        ) => {
-          return dataStore.delete(keyOf(guildId, targetId, key)) ? 1 : 0;
-        },
-        incr: async (
-          guildId: string,
-          _moduleName: string,
-          targetId: string,
-          key: string,
-          delta = 1,
-        ) => {
-          dataIncrCalls += 1;
-          const fullKey = keyOf(guildId, targetId, key);
-          const current =
-            typeof dataStore.get(fullKey) === "number"
-              ? (dataStore.get(fullKey) as number)
-              : 0;
-          const next = current + Math.trunc(delta);
-          dataStore.set(fullKey, next);
-          return next;
-        },
-      },
-    },
-  } as unknown as ModuleServices;
+  });
+
+  if (services.cache) {
+    const baseGetOrLoad = services.cache.getOrLoad.bind(services.cache);
+    services.cache.getOrLoad = (async (
+      key: string,
+      ttlMs: number,
+      loader: () => Promise<unknown>,
+      opts?: { negativeTtlMs?: number },
+    ) => {
+      cacheOptionsLog.push({
+        key,
+        ...(opts?.negativeTtlMs !== undefined
+          ? { negativeTtlMs: opts.negativeTtlMs }
+          : {}),
+      });
+      return baseGetOrLoad(key, ttlMs, loader, opts);
+    }) as typeof services.cache.getOrLoad;
+  }
+
+  const baseTakeLock = services.helpers.cache.takeLock.bind(
+    services.helpers.cache,
+  );
+  services.helpers.cache.takeLock = (async (key: string, ttlMs: number) => {
+    lockCalls += 1;
+    return baseTakeLock(key, ttlMs);
+  }) as typeof services.helpers.cache.takeLock;
+
+  const baseGet = services.helpers.moduleData.get.bind(
+    services.helpers.moduleData,
+  );
+  services.helpers.moduleData.get = (async <T>(
+    guildId: string,
+    moduleName: string,
+    targetId: string,
+    key: string,
+  ): Promise<T | null> => {
+    dataGetCalls += 1;
+    return baseGet<T>(guildId, moduleName, targetId, key);
+  }) as typeof services.helpers.moduleData.get;
+
+  const baseSet = services.helpers.moduleData.set.bind(
+    services.helpers.moduleData,
+  );
+  services.helpers.moduleData.set = (async <T>(
+    guildId: string,
+    moduleName: string,
+    targetId: string,
+    key: string,
+    value: T,
+    opts?: { ttlMs?: number },
+  ) => {
+    dataSetCalls += 1;
+    return baseSet(guildId, moduleName, targetId, key, value, opts);
+  }) as typeof services.helpers.moduleData.set;
+
+  const baseIncr = services.helpers.moduleData.incr.bind(
+    services.helpers.moduleData,
+  );
+  services.helpers.moduleData.incr = (async (
+    guildId: string,
+    moduleName: string,
+    targetId: string,
+    key: string,
+    delta = 1,
+    opts?: { ttlMs?: number },
+  ) => {
+    dataIncrCalls += 1;
+    incrOptionsLog.push({
+      roleId: targetId,
+      ...(opts?.ttlMs !== undefined ? { ttlMs: opts.ttlMs } : {}),
+    });
+    return baseIncr(guildId, moduleName, targetId, key, delta, opts);
+  }) as typeof services.helpers.moduleData.incr;
 
   return {
     services,
-    dataStore,
-    cacheStore,
     cacheOptionsLog,
-    keyOf,
+    incrOptionsLog,
     getCounts: () => ({
       configReads,
       dataGetCalls,
@@ -204,7 +182,7 @@ function makeFakeGuild(roleId = "role-1", mentionable = true) {
 
 describe("recordRoleMentions", () => {
   it("atomically increments deduplicated role counters via moduleData.incr without locking", async () => {
-    const { services, dataStore, keyOf, getCounts } = createMockServices();
+    const { services, incrOptionsLog, getCounts } = createMockServices();
     const key = mentionsKey(utcDayKey());
 
     await recordRoleMentions(services, "guild-1", [
@@ -214,11 +192,30 @@ describe("recordRoleMentions", () => {
     ]);
     await recordRoleMentions(services, "guild-1", ["role-1"]);
 
-    expect(dataStore.get(keyOf("guild-1", "role-1", key))).toBe(2);
-    expect(dataStore.get(keyOf("guild-1", "role-2", key))).toBe(1);
+    expect(
+      await services.helpers.moduleData.get<number>(
+        "guild-1",
+        ModuleName,
+        "role-1",
+        key,
+      ),
+    ).toBe(2);
+    expect(
+      await services.helpers.moduleData.get<number>(
+        "guild-1",
+        ModuleName,
+        "role-2",
+        key,
+      ),
+    ).toBe(1);
+    expect(incrOptionsLog).toEqual([
+      { roleId: "role-1", ttlMs: 48 * 3600_000 },
+      { roleId: "role-2", ttlMs: 48 * 3600_000 },
+      { roleId: "role-1", ttlMs: 48 * 3600_000 },
+    ]);
     expect(getCounts()).toMatchObject({
       dataIncrCalls: 3,
-      dataGetCalls: 0,
+      dataGetCalls: 2,
       dataSetCalls: 0,
       lockCalls: 0,
     });

@@ -1,7 +1,8 @@
 import {
+  canManageMember,
   canManageRole,
-  tryKeyLock,
-  withKeyLock,
+  withCoalescedKeyLock,
+  withTryKeyLock,
   type ModuleServices,
 } from "@lumi/module-kit";
 import { cardCreateOptions, type CardReply } from "@lumi/ui";
@@ -98,30 +99,19 @@ export interface ConvergeInput {
   worn: boolean;
 }
 
-const inFlightConverge = new Map<string, Promise<ConvergeResult>>();
-
 export async function converge(
   services: ModuleServices,
   input: ConvergeInput,
 ): Promise<ConvergeResult> {
   if (input.member.user.bot) return "not-holding";
 
-  const key = `${input.guildId}:${input.member.id}`;
-  const existing = inFlightConverge.get(key);
-  if (existing) return existing;
-
-  const promise = withKeyLock(
+  const lockKey = `${ModuleName}:converge:${input.guildId}:${input.member.id}`;
+  return withCoalescedKeyLock(
+    lockKey,
+    input,
+    (latestInput) => convergeUnlocked(services, latestInput),
     services,
-    `${ModuleName}:converge:${key}`,
-    () => convergeUnlocked(services, input),
-  ).finally(() => {
-    if (inFlightConverge.get(key) === promise) {
-      inFlightConverge.delete(key);
-    }
-  });
-
-  inFlightConverge.set(key, promise);
-  return promise;
+  );
 }
 
 async function convergeUnlocked(
@@ -167,7 +157,12 @@ async function convergeUnlocked(
       return "holding";
     }
 
-    if (!manageableRole(member, roleId)) return "not-manageable";
+    if (
+      !manageableRole(member, roleId) ||
+      !canManageMember(member.guild, member).ok
+    ) {
+      return "not-manageable";
+    }
     await setGranted(services, guildId, member.id, {
       grantedAt: new Date().toISOString(),
       reason,
@@ -202,7 +197,12 @@ async function convergeUnlocked(
   if (!granted) return "not-holding";
 
   if (hasRole) {
-    if (!manageableRole(member, roleId)) return "not-manageable";
+    if (
+      !manageableRole(member, roleId) ||
+      !canManageMember(member.guild, member).ok
+    ) {
+      return "not-manageable";
+    }
     try {
       await member.roles.remove(roleId, "Promoter: signal removed");
     } catch (error) {
@@ -309,19 +309,16 @@ export async function sweepIfDue(
     .catch(() => false);
   if (!claimed) return false;
 
-  const release = await tryKeyLock(
+  const locked = await withTryKeyLock(
     services,
     `${ModuleName}:sweep-lock:${guildId}`,
     Math.max(intervalMs, 60_000),
+    async () => {
+      await sweepGuild(services, guildId);
+      return true;
+    },
   );
-  if (!release) return false;
-
-  try {
-    await sweepGuild(services, guildId);
-    return true;
-  } finally {
-    await release().catch(() => undefined);
-  }
+  return locked.acquired;
 }
 
 export async function runSweepTask(services: ModuleServices): Promise<void> {

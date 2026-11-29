@@ -1,123 +1,113 @@
 import { describe, expect, it } from "bun:test";
 import type { ModuleServices } from "@lumi/module-kit";
-import type { Message } from "discord.js";
-import { ModuleName, StateKey } from "../constants.js";
+import { createMockModuleServices } from "@lumi/module-kit/testing";
+import type { Client, Message } from "discord.js";
+import { ConfigKey, ModuleName, StateKey } from "../constants.js";
 import { messageCreateListener } from "../listeners/message-create.js";
 import { ThreadStateSchema, type ThreadState } from "../state.js";
 import { cleanupTask } from "../tasks/cleanup.js";
 
-function createMockServices(options?: {
-  setNxImpl?: (key: string, value: string, ttlMs: number) => Promise<boolean>;
+async function createTestServices(options?: {
   initialState?: ThreadState | null;
-  listEntries?: Array<{
-    guildId: string;
-    targetId: string;
-    key: string;
-    value: unknown;
-  }>;
+  threadId?: string;
   cachedChannels?: Map<string, unknown>;
-  fetchedChannel?: unknown;
   onFetchChannel?: (id: string) => Promise<unknown>;
   onModuleDataGet?: () => void;
   onModuleDataSet?: (value: unknown) => void;
   onModuleDataDelete?: (targetId: string) => void;
   onConfigRead?: () => void;
   distributedCache?: boolean;
-}) {
-  let state = options?.initialState ?? null;
-  const cacheMap = new Map<string, unknown>();
-  const locks = new Set<string>();
-
-  const services = {
+}): Promise<ModuleServices> {
+  const base = createMockModuleServices({
     moduleName: ModuleName,
-    modules: {
-      isEnabled: () => true,
-    },
-    observability: {
-      logger: {
-        warn: () => undefined,
-        info: () => undefined,
-        error: () => undefined,
-        debug: () => undefined,
-      },
-    },
-    moduleConfig: {
-      read: async () => {
-        options?.onConfigRead?.();
-        return {
-          enabledChannelIds: ["parent-1"],
-          inactiveDurationMinutes: 30,
-          action: "archive",
-        };
-      },
-    },
-    cache: {
-      getOrLoad: async (
-        key: string,
-        _ttlMs: number,
-        loader: () => Promise<unknown>,
-      ) => {
-        if (cacheMap.has(key)) return cacheMap.get(key);
-        const loaded = await loader();
-        cacheMap.set(key, loaded);
-        return loaded;
-      },
-    },
-    helpers: {
-      cache: {
-        distributed: options?.distributedCache ?? false,
-        setNx:
-          options?.setNxImpl ??
-          (async () => true),
-        takeLock: async (key: string) => {
-          if (locks.has(key)) return null;
-          locks.add(key);
-          return async () => {
-            locks.delete(key);
-          };
-        },
-      },
-      moduleData: {
-        get: async () => {
-          options?.onModuleDataGet?.();
-          return state;
-        },
-        set: async (
-          _guildId: string,
-          _moduleName: string,
-          _targetId: string,
-          _key: string,
-          value: unknown,
-        ) => {
-          options?.onModuleDataSet?.(value);
-          state = value as ThreadState;
-        },
-        delete: async (
-          _guildId: string,
-          _moduleName: string,
-          targetId: string,
-        ) => {
-          options?.onModuleDataDelete?.(targetId);
-          state = null;
-        },
-        list: async () => options?.listEntries ?? [],
-      },
-    },
     client: {
       guilds: {
         cache: new Map([["guild-1", { id: "guild-1" }]]),
       },
       channels: {
         cache: options?.cachedChannels ?? new Map(),
-        fetch: async (id: string) => {
-          if (options?.onFetchChannel) return options.onFetchChannel(id);
-          return options?.fetchedChannel ?? null;
-        },
+        fetch: async (id: string) =>
+          options?.onFetchChannel ? options.onFetchChannel(id) : null,
       },
-    },
+    } as unknown as Partial<Client>,
+  });
+
+  if (options?.distributedCache) {
+    (base.helpers.cache as { distributed: boolean }).distributed = true;
+  }
+
+  await base.moduleConfig.save("guild-1", ModuleName, ConfigKey, {
+    enabledChannelIds: ["parent-1"],
+    inactiveDurationMinutes: 30,
+    action: "archive",
+  });
+
+  const targetId = options?.threadId ?? "thread-1";
+  if (options?.initialState) {
+    await base.helpers.moduleData.set(
+      "guild-1",
+      ModuleName,
+      targetId,
+      StateKey,
+      options.initialState,
+    );
+  }
+
+  base.helpers.moduleData.list = (async () => {
+    const current = await base.helpers.moduleData.get<ThreadState>(
+      "guild-1",
+      ModuleName,
+      targetId,
+      StateKey,
+    );
+    return current
+      ? [
+          {
+            guildId: "guild-1",
+            moduleName: ModuleName,
+            targetId,
+            key: StateKey,
+            value: current,
+            expiresAt: null,
+          },
+        ]
+      : [];
+  }) as unknown as typeof base.helpers.moduleData.list;
+
+  const origRead = base.moduleConfig.read.bind(base.moduleConfig);
+  base.moduleConfig.read = async (guildId, mod, key) => {
+    options?.onConfigRead?.();
+    return origRead(guildId, mod, key);
   };
 
-  return services as unknown as ModuleServices;
+  const origGet = base.helpers.moduleData.get.bind(base.helpers.moduleData);
+  base.helpers.moduleData.get = async (guildId, mod, targetId, key) => {
+    options?.onModuleDataGet?.();
+    return origGet(guildId, mod, targetId, key);
+  };
+
+  const origSet = base.helpers.moduleData.set.bind(base.helpers.moduleData);
+  base.helpers.moduleData.set = async (
+    guildId,
+    mod,
+    targetId,
+    key,
+    value,
+    opts,
+  ) => {
+    options?.onModuleDataSet?.(value);
+    return origSet(guildId, mod, targetId, key, value, opts);
+  };
+
+  const origDelete = base.helpers.moduleData.delete.bind(
+    base.helpers.moduleData,
+  );
+  base.helpers.moduleData.delete = async (guildId, mod, targetId, key) => {
+    options?.onModuleDataDelete?.(targetId);
+    return origDelete(guildId, mod, targetId, key);
+  };
+
+  return base;
 }
 
 function createThreadMessage(guildId = "guild-1", threadId = "thread-1"): Message {
@@ -130,6 +120,11 @@ function createThreadMessage(guildId = "guild-1", threadId = "thread-1"): Messag
     },
   } as unknown as Message;
 }
+
+const handleMessageCreate = messageCreateListener.handler as (
+  message: Message,
+  services: ModuleServices,
+) => Promise<void>;
 
 describe("ThreadStateSchema", () => {
   it("accepts valid archive and lock states", () => {
@@ -184,19 +179,13 @@ describe("messageCreateListener", () => {
   it("short-circuits on setNx debounce marker before calling moduleData.get", async () => {
     let dbReads = 0;
     let dbWrites = 0;
-    const seenKeys = new Set<string>();
 
-    const services = createMockServices({
+    const services = await createTestServices({
       initialState: {
         parentId: "parent-1",
         dueAt: Date.now() + 1_000,
         action: "archive",
         createdAt: Date.now() - 10_000,
-      },
-      setNxImpl: async (key) => {
-        if (seenKeys.has(key)) return false;
-        seenKeys.add(key);
-        return true;
       },
       onModuleDataGet: () => {
         dbReads += 1;
@@ -207,9 +196,9 @@ describe("messageCreateListener", () => {
     });
 
     const msg = createThreadMessage();
-    await messageCreateListener.handler(msg, services);
-    await messageCreateListener.handler(msg, services);
-    await messageCreateListener.handler(msg, services);
+    await handleMessageCreate(msg, services);
+    await handleMessageCreate(msg, services);
+    await handleMessageCreate(msg, services);
 
     expect(dbReads).toBe(1);
     expect(dbWrites).toBe(1);
@@ -220,7 +209,7 @@ describe("messageCreateListener", () => {
     let dbWrites = 0;
     let configReads = 0;
 
-    const services = createMockServices({
+    const services = await createTestServices({
       initialState: null,
       onModuleDataGet: () => {
         dbReads += 1;
@@ -233,7 +222,7 @@ describe("messageCreateListener", () => {
       },
     });
 
-    await messageCreateListener.handler(createThreadMessage(), services);
+    await handleMessageCreate(createThreadMessage(), services);
 
     expect(dbReads).toBe(1);
     expect(dbWrites).toBe(0);
@@ -256,17 +245,9 @@ describe("cleanupTask", () => {
 
     const { promise: gate, resolve: openGate } = Promise.withResolvers<void>();
 
-    const services = createMockServices({
+    const services = await createTestServices({
       distributedCache: true,
       initialState: dueState,
-      listEntries: [
-        {
-          guildId: "guild-1",
-          targetId: "thread-1",
-          key: StateKey,
-          value: dueState,
-        },
-      ],
       onFetchChannel: async () => {
         fetchCount += 1;
         await gate;
@@ -317,17 +298,10 @@ describe("cleanupTask", () => {
       ],
     ]);
 
-    const services = createMockServices({
+    const services = await createTestServices({
       initialState: dueState,
+      threadId: "thread-archived",
       cachedChannels,
-      listEntries: [
-        {
-          guildId: "guild-1",
-          targetId: "thread-archived",
-          key: StateKey,
-          value: dueState,
-        },
-      ],
       onFetchChannel: async () => {
         fetchCount += 1;
         return null;

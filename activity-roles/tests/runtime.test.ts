@@ -456,8 +456,10 @@ describe("activity-roles runtime", () => {
 });
 
 describe("activity-roles sweep", () => {
-  it("releases the setNx lock in a finally block even when members.fetch returns null or list throws", async () => {
-    const { services, setNxCalls, cacheDelCalls } = createMockServices();
+  it("releases the key lock in a finally block even when members.fetch throws", async () => {
+    const { services, locksTaken, locksReleased } = createMockServices({
+      distributed: true,
+    });
     await upsertRule(services, "guild-1", {
       type: "Playing",
       match: "Minecraft",
@@ -471,7 +473,7 @@ describe("activity-roles sweep", () => {
 
     const result = await sweepGuild(services, guild);
     expect(result).toEqual({ checked: 0, changed: 0 });
-    expect(setNxCalls).toEqual(["activity-roles:sweep:guild-1"]);
-    expect(cacheDelCalls).toEqual(["activity-roles:sweep:guild-1"]);
+    expect(locksTaken).toEqual(["activity-roles:sweep:guild-1"]);
+    expect(locksReleased).toEqual(["activity-roles:sweep:guild-1"]);
   });
 });

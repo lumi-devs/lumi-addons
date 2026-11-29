@@ -3,6 +3,8 @@ import {
   type CommandDefinition,
   requireGuild,
   requireGuildId,
+  resolveBotMember,
+  resolveMember,
   withKeyLock,
 } from "@lumi/module-kit";
 import {
@@ -84,9 +86,7 @@ export const dragmeCommand: CommandDefinition = {
       return;
     }
 
-    const member =
-      guild.members.cache.get(interaction.user.id) ??
-      (await guild.members.fetch(interaction.user.id).catch(() => null));
+    const member = await resolveMember(guild, interaction.user.id);
     if (!member) {
       await fail("Error", "Could not resolve your server membership.");
       return;
@@ -124,9 +124,7 @@ export const dragmeCommand: CommandDefinition = {
       return;
     }
 
-    const targetMember = await guild.members
-      .fetch(targetUser.id)
-      .catch(() => null);
+    const targetMember = await resolveMember(guild, targetUser.id);
     if (targetMember?.voice.channelId !== channel.id) {
       await fail(
         "Can't Do That",
@@ -135,9 +133,7 @@ export const dragmeCommand: CommandDefinition = {
       return;
     }
 
-    const botMember =
-      guild.members.me ??
-      (await guild.members.fetchMe().catch(() => null));
+    const botMember = await resolveBotMember(guild);
     if (!botMember) {
       await fail("Error", "Could not resolve the bot's server membership.");
       return;

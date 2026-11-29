@@ -1,13 +1,14 @@
 import { describe, expect, it } from "bun:test";
-import type { ModuleServices } from "@lumi/module-kit";
+import { createMockModuleServices } from "@lumi/module-kit/testing";
 import { ChannelType, PermissionFlagsBits } from "discord.js";
 import { dragmeCommand } from "../commands/dragme.js";
 import { getConfig } from "../config.js";
 import {
   claimPendingRequest,
   type DragRequest,
+  getPendingRequest,
   ModuleName,
-  PendingKey,
+  savePendingRequest,
 } from "../data.js";
 import { expireSweepTask } from "../tasks/sweep.js";
 
@@ -34,25 +35,12 @@ function createMockServices(options: {
   distributedLock?: boolean;
   takeLockResult?: (() => Promise<void>) | null;
 } = {}) {
-  const store = new Map<string, DragRequest>();
-  const cacheStore = new Map<string, unknown>();
   let configReads = 0;
   let listCalls = 0;
 
-  const keyOf = (guildId: string, targetId: string, key: string) =>
-    `${guildId}:${targetId}:${key}`;
-
-  const services = {
+  const services = createMockModuleServices({
     moduleName: ModuleName,
-    modules: {
-      isEnabled: () => true,
-    },
-    observability: {
-      logger: {
-        warn: () => undefined,
-        error: () => undefined,
-      },
-    },
+    ...(options.withCache === false ? { cache: undefined } : {}),
     moduleConfig: {
       read: async () => {
         configReads += 1;
@@ -60,74 +48,48 @@ function createMockServices(options: {
         return options.config ?? {};
       },
     },
-    cache: options.withCache
-      ? {
-          getOrLoad: async (
-            key: string,
-            _ttlMs: number,
-            loader: () => Promise<unknown>,
-          ) => {
-            if (cacheStore.has(key)) return cacheStore.get(key);
-            const value = await loader();
-            cacheStore.set(key, value);
-            return value;
-          },
-        }
-      : undefined,
-    helpers: {
-      cache: {
-        distributed: options.distributedLock ?? false,
-        takeLock: async () => options.takeLockResult ?? null,
-      },
-      moduleData: {
-        get: async <T>(
-          guildId: string,
-          _moduleName: string,
-          targetId: string,
-          key: string,
-        ): Promise<T | null> => {
-          return (store.get(keyOf(guildId, targetId, key)) as T) ?? null;
-        },
-        set: async (
-          guildId: string,
-          _moduleName: string,
-          targetId: string,
-          key: string,
-          value: DragRequest,
-        ) => {
-          store.set(keyOf(guildId, targetId, key), value);
-        },
-        take: async <T>(
-          guildId: string,
-          _moduleName: string,
-          targetId: string,
-          key: string,
-        ): Promise<T | null> => {
-          const fullKey = keyOf(guildId, targetId, key);
-          const value = store.get(fullKey) ?? null;
-          store.delete(fullKey);
-          return value as T | null;
-        },
-        delete: async (
-          guildId: string,
-          _moduleName: string,
-          targetId: string,
-          key: string,
-        ) => {
-          return store.delete(keyOf(guildId, targetId, key)) ? 1 : 0;
-        },
-        list: async () => {
-          listCalls += 1;
-          return [];
-        },
-      },
-    },
-  } as unknown as ModuleServices;
+  });
+
+  if (options.distributedLock !== undefined) {
+    (services.helpers.cache as { distributed: boolean }).distributed =
+      options.distributedLock;
+  }
+  if (options.takeLockResult !== undefined) {
+    services.helpers.cache.takeLock = async () =>
+      options.takeLockResult ?? null;
+  }
+
+  const baseTakeIf = services.helpers.moduleData.takeIf.bind(
+    services.helpers.moduleData,
+  );
+  services.helpers.moduleData.takeIf = (async <T>(
+    guildId: string,
+    moduleName: string,
+    targetId: string,
+    key: string,
+    match: Record<string, unknown> | ((value: T) => boolean),
+  ) => {
+    const predicate =
+      typeof match === "function"
+        ? match
+        : (value: T) =>
+            Boolean(value && typeof value === "object") &&
+            Object.entries(match).every(
+              ([k, v]) => (value as Record<string, unknown>)[k] === v,
+            );
+    return baseTakeIf<T>(guildId, moduleName, targetId, key, predicate);
+  }) as typeof services.helpers.moduleData.takeIf;
+
+  const baseList = services.helpers.moduleData.list.bind(
+    services.helpers.moduleData,
+  );
+  services.helpers.moduleData.list = (async (query) => {
+    listCalls += 1;
+    return baseList(query);
+  }) as typeof services.helpers.moduleData.list;
 
   return {
     services,
-    store,
-    keyOf,
     getConfigReads: () => configReads,
     getListCalls: () => listCalls,
   };
@@ -146,9 +108,9 @@ describe("claimPendingRequest", () => {
   });
 
   it("claims and removes matching pending request", async () => {
-    const { services, store, keyOf } = createMockServices();
+    const { services } = createMockServices();
     const request = makeRequest({ requestId: "req-1" });
-    store.set(keyOf("guild-1", "user-1", PendingKey), request);
+    await savePendingRequest(services, request, 60_000);
 
     const claimed = await claimPendingRequest(
       services,
@@ -158,22 +120,13 @@ describe("claimPendingRequest", () => {
     );
 
     expect(claimed).toEqual(request);
-    expect(store.has(keyOf("guild-1", "user-1", PendingKey))).toBe(false);
+    expect(await getPendingRequest(services, "guild-1", "user-1")).toBeNull();
   });
 
-  it("rolls back when taken requestId mismatches expected requestId", async () => {
-    const { services, store, keyOf } = createMockServices();
-    const stale = makeRequest({ requestId: "req-1" });
+  it("does not claim when stored requestId mismatches expected requestId", async () => {
+    const { services } = createMockServices();
     const replacement = makeRequest({ requestId: "req-2" });
-    store.set(keyOf("guild-1", "user-1", PendingKey), replacement);
-
-    const originalGet = services.helpers.moduleData.get;
-    let getCalls = 0;
-    services.helpers.moduleData.get = (async (...args: Parameters<typeof originalGet>) => {
-      getCalls += 1;
-      if (getCalls === 1) return stale;
-      return originalGet(...args);
-    }) as typeof originalGet;
+    await savePendingRequest(services, replacement, 60_000);
 
     const claimed = await claimPendingRequest(
       services,
@@ -183,7 +136,7 @@ describe("claimPendingRequest", () => {
     );
 
     expect(claimed).toBeNull();
-    expect(store.get(keyOf("guild-1", "user-1", PendingKey))).toEqual(
+    expect(await getPendingRequest(services, "guild-1", "user-1")).toEqual(
       replacement,
     );
   });

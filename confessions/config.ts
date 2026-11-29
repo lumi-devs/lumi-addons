@@ -21,13 +21,7 @@ export async function getConfig(
   services: ModuleServices,
   guildId: string,
 ): Promise<Config> {
-  try {
-    return await readTypedConfig(services, ConfigSchema, ConfigKey, guildId);
-  } catch (error) {
-    services.observability.logger.warn(
-      "confessions config read failed, using defaults",
-      { guildId, error },
-    );
-    return ConfigSchema.parse({});
-  }
+  return readTypedConfig(services, ConfigSchema, ConfigKey, guildId, {
+    fallback: ConfigSchema.parse({}),
+  });
 }

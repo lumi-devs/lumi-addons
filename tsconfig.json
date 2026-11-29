@@ -25,6 +25,7 @@
     "forceConsistentCasingInFileNames": true,
     "paths": {
       "@lumi/module-kit": ["./.lumi/packages/module-kit/src/index.ts"],
+      "@lumi/module-kit/testing": ["./.lumi/packages/module-kit/src/testing.ts"],
       "@lumi/module-runtime": ["./.lumi/packages/module-runtime/src/index.ts"],
       "@lumi/foundation": ["./.lumi/packages/foundation/src/index.ts"],
       "@lumi/ui": ["./.lumi/packages/ui/src/index.ts"],

@@ -1,11 +1,14 @@
-import type { ListenerDefinition, ModuleServices } from "@lumi/module-kit";
+import {
+  type ListenerDefinition,
+  type ModuleServices,
+  resolveMember,
+} from "@lumi/module-kit";
 import type { GuildMember, PartialGuildMember } from "discord.js";
 import { getConfig, ModuleName } from "../config.js";
 import { getRoleById, getRoleByOwner, setRoleRecord } from "../data.js";
 import {
   cleanupRoleRecordUnlocked,
   deleteBoosterRoleUnlocked,
-  fetchMember,
   fetchRole,
   isEligible,
   retryPendingRemovals,
@@ -60,7 +63,7 @@ const memberUpdateListener: ListenerDefinition = {
               .catch(() => undefined);
           }
           for (const shareId of fresh.shares) {
-            const friend = await fetchMember(guild, shareId);
+            const friend = await resolveMember(guild, shareId);
             if (friend && !friend.roles.cache.has(role.id)) {
               await friend.roles
                 .add(role, "Re-granting shared booster role")

@@ -87,12 +87,12 @@ export async function listRules(
   if (!services.cache) {
     return loadRules(services, guildId);
   }
-  const cached = await services.cache.getOrLoad(
+  const cached = await services.cache.getOrLoad<ActivityRule[]>(
     rulesCacheKey(guildId),
     RuleCacheTtlMs,
     () => loadRules(services, guildId),
   );
-  return (cached as ActivityRule[] | null) ?? [];
+  return cached ?? [];
 }
 
 export async function upsertRule(
@@ -162,13 +162,13 @@ export async function getGranted(
   if (!services.cache) {
     return (await loadGranted(services, guildId, userId)) ?? [];
   }
-  const cached = await services.cache.getOrLoad(
+  const cached = await services.cache.getOrLoad<string[]>(
     grantedCacheKey(guildId, userId),
     GrantedCacheTtlMs,
     () => loadGranted(services, guildId, userId),
     { negativeTtlMs: GrantedNegativeTtlMs },
   );
-  return (cached as string[] | null) ?? [];
+  return cached ?? [];
 }
 
 export async function setGranted(

@@ -4,6 +4,7 @@ import { ModuleName } from "./config.js";
 
 export const MentionsPrefix = "mentions:";
 export const BlockKey = "block";
+const MentionCounterTtlMs = 48 * 3600_000;
 const BlockSafetyTtlMs = 7 * 24 * 60 * 60 * 1000;
 const BlockCacheTtlMs = 60_000;
 const BlockNegativeTtlMs = 15_000;
@@ -34,6 +35,7 @@ export async function recordRoleMentions(
         roleId,
         key,
         1,
+        { ttlMs: MentionCounterTtlMs },
       ),
     ),
   );

@@ -86,6 +86,7 @@ function createMockMember(options: {
             activities,
           },
     roles: {
+      highest: { position: 0 },
       cache: {
         has: (roleId: string) => roleSet.has(roleId),
       },
@@ -373,8 +374,8 @@ describe("promoter converge & concurrency", () => {
     ]);
 
     expect(r1).toBe("granted");
-    expect(r2).toBe("granted");
-    expect(r3).toBe("granted");
+    expect(r2).toBe("holding");
+    expect(r3).toBe("holding");
     expect(addCalls).toBe(1);
     expect(incrCalls).toEqual([{ key: "stats:grants", delta: 1 }]);
   });

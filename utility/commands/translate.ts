@@ -161,7 +161,7 @@ export async function translateText(
 ): Promise<{ ok: true; value: Translation } | { ok: false; error: string }> {
   const key = translationCacheKey(target, text);
   if (cache) {
-    const cached = await cache.get(key).catch(() => null);
+    const cached = await cache.get<Translation>(key).catch(() => null);
     if (isCachedTranslation(cached)) {
       return { ok: true, value: cached };
     }

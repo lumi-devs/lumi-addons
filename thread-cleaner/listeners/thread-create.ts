@@ -1,16 +1,12 @@
-import type { ListenerDefinition, ModuleServices } from "@lumi/module-kit";
-import { Events, type ThreadChannel } from "discord.js";
+import { defineListener } from "@lumi/module-kit";
+import { Events } from "discord.js";
 import { getConfig } from "../config.js";
 import { ModuleName, StateKey } from "../constants.js";
 import type { ThreadState } from "../state.js";
 
-export const threadCreateListener: ListenerDefinition = {
+export const threadCreateListener = defineListener({
   event: Events.ThreadCreate,
-  async handler(
-    thread: ThreadChannel,
-    _newlyCreated: boolean,
-    services: ModuleServices,
-  ) {
+  async handler(thread, _newlyCreated, services) {
     const guildId = thread.guildId;
     if (!guildId) return;
     if (!services.modules.isEnabled(guildId, ModuleName)) return;
@@ -38,4 +34,4 @@ export const threadCreateListener: ListenerDefinition = {
         );
       });
   },
-};
+});

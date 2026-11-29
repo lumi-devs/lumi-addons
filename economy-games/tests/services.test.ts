@@ -1,14 +1,17 @@
 import { describe, expect, it } from "bun:test";
-import type { ModuleServices } from "@lumi/module-kit";
+import { createMockModuleServices } from "@lumi/module-kit/testing";
 import type { ChatInputCommandInteraction } from "discord.js";
 import { shopCommand } from "../commands/shop.js";
 import {
+  addInventory,
   ConfigKey,
   ModuleName,
   StockPrefix,
   claimCooldown,
+  consumeInventory,
   getConfig,
   inventoryKey,
+  reserveStock,
   stockKey,
 } from "../data.js";
 import moduleDefinition from "../index.js";
@@ -28,7 +31,6 @@ function makeMockServices(overrides?: {
     cacheGetOrLoad: 0,
     moduleDataList: [] as unknown[],
     moduleDataGet: [] as unknown[],
-    moduleDataIncr: [] as unknown[],
     deleteForGuildUser: [] as unknown[],
     deleteForUser: [] as unknown[],
     takeLock: [] as string[],
@@ -36,124 +38,94 @@ function makeMockServices(overrides?: {
     getString: [] as string[],
   };
 
-  const memoryCache = new Map<string, unknown>();
-  const stringCache = new Map<string, string>();
-  const activeLocks = new Set<string>();
-  const incrStore = new Map<string, number>();
-
-  const cache =
-    overrides?.withCache === false
-      ? undefined
-      : {
-          async getOrLoad<T>(
-            key: string,
-            _ttlMs: number,
-            loader: () => Promise<T>,
-          ): Promise<T> {
-            calls.cacheGetOrLoad += 1;
-            if (memoryCache.has(key)) {
-              return memoryCache.get(key) as T;
-            }
-            const loaded = await loader();
-            memoryCache.set(key, loaded);
-            return loaded;
-          },
-        };
-
-  const services = {
+  const services = createMockModuleServices({
     moduleName: ModuleName,
-    modules: {
-      isEnabled: () => true,
-    },
     moduleConfig: {
-      async read(_guildId: string, _moduleName: string, _key?: string) {
+      async read() {
         calls.configReads += 1;
         return overrides?.configValues ?? {};
       },
     },
-    ...(cache ? { cache } : {}),
     helpers: {
-      cache: {
-        distributed: overrides?.distributedCache ?? false,
-        async takeLock(key: string, _ttlMs: number) {
-          calls.takeLock.push(key);
-          if (activeLocks.has(key)) return null;
-          activeLocks.add(key);
-          return async () => {
-            activeLocks.delete(key);
-          };
-        },
-        async setNx(key: string, value: string, _ttlMs: number) {
-          calls.setNx.push(key);
-          if (stringCache.has(key)) return false;
-          stringCache.set(key, value);
-          return true;
-        },
-        async getString(key: string) {
-          calls.getString.push(key);
-          return stringCache.get(key) ?? null;
-        },
-      },
-      moduleData: {
-        async list(query: unknown) {
-          calls.moduleDataList.push(query);
-          return overrides?.moduleDataEntries ?? [];
-        },
-        async get(
-          guildId: string,
-          moduleName: string,
-          targetId: string,
-          key: string,
-        ) {
-          calls.moduleDataGet.push({ guildId, moduleName, targetId, key });
-          if (key.startsWith("inventory:")) {
-            return overrides?.getInventoryValue ?? null;
-          }
-          return incrStore.get(`${guildId}:${targetId}:${key}`) ?? null;
-        },
-        async incr(
-          guildId: string,
-          moduleName: string,
-          targetId: string,
-          key: string,
-          delta: number,
-        ) {
-          calls.moduleDataIncr.push({
-            guildId,
-            moduleName,
-            targetId,
-            key,
-            delta,
-          });
-          const storeKey = `${guildId}:${targetId}:${key}`;
-          const next = (incrStore.get(storeKey) ?? 0) + delta;
-          incrStore.set(storeKey, next);
-          return next;
-        },
-        async deleteForGuildUser(
-          guildId: string,
-          moduleName: string,
-          userId: string,
-        ) {
-          calls.deleteForGuildUser.push({ guildId, moduleName, userId });
-          return overrides?.deleteForGuildUserCount ?? 3;
-        },
-        async deleteForUser(moduleName: string, userId: string) {
-          calls.deleteForUser.push({ moduleName, userId });
-          return 99;
-        },
-      },
       economy: {
         async debit() {
           return overrides?.debitResult ?? true;
         },
         async refund() {},
-        async deleteUserData(_guildId: string, _userId: string) {
+        async deleteUserData() {
           return { deleted: overrides?.economyDeleted ?? 2, notes: ["econ"] };
         },
-      },
+      } as never,
     },
-  } as unknown as ModuleServices;
+  });
+
+  if (overrides?.withCache === false) {
+    services.cache = undefined;
+  } else if (services.cache) {
+    const origGetOrLoad = services.cache.getOrLoad.bind(services.cache);
+    services.cache.getOrLoad = async <T>(
+      key: string,
+      ttlMs: number,
+      loader: () => Promise<T>,
+    ): Promise<T | null> => {
+      calls.cacheGetOrLoad += 1;
+      return origGetOrLoad(key, ttlMs, loader);
+    };
+  }
+
+  const cacheHelper = services.helpers.cache;
+  (cacheHelper as { distributed: boolean }).distributed =
+    overrides?.distributedCache ?? false;
+  const origTakeLock = cacheHelper.takeLock.bind(cacheHelper);
+  cacheHelper.takeLock = async (key: string, ttlMs: number) => {
+    calls.takeLock.push(key);
+    return origTakeLock(key, ttlMs);
+  };
+  const origSetNx = cacheHelper.setNx.bind(cacheHelper);
+  cacheHelper.setNx = async (key: string, value: string, ttlMs: number) => {
+    calls.setNx.push(key);
+    return origSetNx(key, value, ttlMs);
+  };
+  const origGetString = cacheHelper.getString.bind(cacheHelper);
+  cacheHelper.getString = async (key: string) => {
+    calls.getString.push(key);
+    return origGetString(key);
+  };
+
+  const md = services.helpers.moduleData;
+  const origList = md.list.bind(md);
+  md.list = async <T>(query: Parameters<typeof md.list<T>>[0]) => {
+    calls.moduleDataList.push(query);
+    if (overrides?.moduleDataEntries !== undefined) {
+      return overrides.moduleDataEntries as Awaited<ReturnType<typeof md.list<T>>>;
+    }
+    return origList<T>(query);
+  };
+  const origGet = md.get.bind(md);
+  md.get = async <T>(
+    guildId: string,
+    moduleName: string,
+    targetId: string,
+    key: string,
+  ) => {
+    calls.moduleDataGet.push({ guildId, moduleName, targetId, key });
+    if (key.startsWith("inventory:") && overrides?.getInventoryValue !== undefined) {
+      return overrides.getInventoryValue as T;
+    }
+    return origGet<T>(guildId, moduleName, targetId, key);
+  };
+  md.deleteForGuildUser = async (
+    guildId: string,
+    moduleName: string,
+    userId: string,
+  ) => {
+    calls.deleteForGuildUser.push({ guildId, moduleName, userId });
+    return overrides?.deleteForGuildUserCount ?? 3;
+  };
+  md.deleteForUser = async (moduleName: string, userId: string) => {
+    calls.deleteForUser.push({ moduleName, userId });
+    return 99;
+  };
 
   return { services, calls };
 }
@@ -347,5 +319,17 @@ describe("economy-games: guild-scoped deletion & distributed cooldown", () => {
     expect(second.ok).toBe(false);
     expect(calls.setNx).toHaveLength(2);
     expect(calls.getString).toHaveLength(1);
+  });
+
+  it("reserveStock and consumeInventory enforce bounds atomically via incrBounded", async () => {
+    const { services } = makeMockServices();
+
+    expect(await reserveStock(services, "g1", "VIP Pass", 1)).toBe(true);
+    expect(await reserveStock(services, "g1", "VIP Pass", 1)).toBe(false);
+
+    expect(await consumeInventory(services, "g1", "u1", "Box")).toBe(-1);
+    await addInventory(services, "g1", "u1", "Box", 1);
+    expect(await consumeInventory(services, "g1", "u1", "Box")).toBe(0);
+    expect(await consumeInventory(services, "g1", "u1", "Box")).toBe(-1);
   });
 });

@@ -57,29 +57,17 @@ export function deletePendingRequest(
   );
 }
 
-export async function claimPendingRequest(
+export function claimPendingRequest(
   services: ModuleServices,
   guildId: string,
   requesterId: string,
   requestId: string,
 ): Promise<DragRequest | null> {
-  const current = await getPendingRequest(services, guildId, requesterId);
-  if (!current || current.requestId !== requestId) return null;
-
-  const claimed = await services.helpers.moduleData.take<DragRequest>(
+  return services.helpers.moduleData.takeIf<DragRequest>(
     guildId,
     ModuleName,
     requesterId,
     PendingKey,
+    { requestId },
   );
-  if (!claimed) return null;
-  if (claimed.requestId !== requestId) {
-    await savePendingRequest(
-      services,
-      claimed,
-      Math.max(60_000, claimed.expiresAt - Date.now() + SweepGraceMs),
-    );
-    return null;
-  }
-  return claimed;
 }

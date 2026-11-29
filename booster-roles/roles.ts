@@ -1,4 +1,11 @@
-import { canManageRole, type ModuleServices, withKeyLock } from "@lumi/module-kit";
+import {
+  canManageRole,
+  type ModuleServices,
+  resolveGuild,
+  resolveManageableRole,
+  resolveMember,
+  withKeyLock,
+} from "@lumi/module-kit";
 import {
   cardCreateOptions,
   makeInfoCard,
@@ -97,24 +104,6 @@ export function isEligible(member: GuildMember, config: Config): boolean {
   return config.qualifyingRoleIds.some((roleId) =>
     member.roles.cache.has(roleId),
   );
-}
-
-export async function resolveGuild(
-  services: ModuleServices,
-  guildId: string,
-): Promise<Guild | null> {
-  const cached = services.client.guilds.cache.get(guildId);
-  if (cached) return cached;
-  return services.client.guilds.fetch(guildId).catch(() => null);
-}
-
-export async function fetchMember(
-  guild: Guild,
-  userId: string,
-): Promise<GuildMember | null> {
-  const cached = guild.members.cache.get(userId);
-  if (cached) return cached;
-  return guild.members.fetch(userId).catch(() => null);
 }
 
 export async function fetchRole(
@@ -256,20 +245,16 @@ async function createBoosterRoleUnlocked(
       reason: "No anchor role is configured. Ask an administrator to set one.",
     };
   }
-  const anchor = await fetchRole(guild, config.anchorRoleId);
-  if (!anchor) {
+  const anchorCheck = await resolveManageableRole(guild, config.anchorRoleId);
+  if (!anchorCheck.ok) {
     return {
       ok: false,
-      reason: "The configured anchor role no longer exists.",
+      reason: anchorCheck.role
+        ? anchorCheck.reason
+        : "The configured anchor role no longer exists.",
     };
   }
-  const guard = canManageRole(guild, anchor);
-  if (!guard.ok) {
-    return {
-      ok: false,
-      reason: guard.reason ?? "I can't manage roles at the anchor position.",
-    };
-  }
+  const anchor = anchorCheck.role;
 
   if (await getRoleByOwner(services, guild.id, member.id)) {
     return { ok: false, reason: "You already have a custom role." };
@@ -417,7 +402,7 @@ export async function shareRoleWithMember(
     return { ok: false, reason: "That member is blocked from custom roles." };
   }
 
-  const target = await fetchMember(guild, targetId);
+  const target = await resolveMember(guild, targetId);
   if (!target) {
     return { ok: false, reason: "That member is not in this server." };
   }
@@ -478,7 +463,7 @@ export async function removeShareFromRole(
     }
 
     if (role) {
-      const target = await fetchMember(role.guild, targetId);
+      const target = await resolveMember(role.guild, targetId);
       if (target?.roles.cache.has(role.id)) {
         const removed = await target.roles
           .remove(role, "Booster role unshared")
@@ -521,7 +506,7 @@ export async function retryPendingRemovals(
     const pending: string[] = [];
     const cleared: string[] = [];
     for (const memberId of fresh.pendingRemovals) {
-      const member = await fetchMember(guild, memberId);
+      const member = await resolveMember(guild, memberId);
       if (!role || !member?.roles.cache.has(role.id)) {
         cleared.push(memberId);
         continue;
@@ -582,7 +567,7 @@ async function stripRoleFromHolders(
     if (member.roles.cache.has(roleId)) memberIds.add(member.id);
   }
   for (const memberId of memberIds) {
-    const member = await fetchMember(guild, memberId);
+    const member = await resolveMember(guild, memberId);
     if (member?.roles.cache.has(roleId)) {
       await member.roles
         .remove(roleId, "Booster role cleanup")
@@ -626,19 +611,20 @@ export async function deleteBoosterRoleUnlocked(
   let deleted = false;
   let shouldCleanup = false;
   if (guild) {
-    const role = await fetchRole(guild, record.roleId);
-    if (role) {
-      roleName = role.name;
-      if (role.id === guild.id || role.managed) return false;
-      const check = canManageRole(guild, role);
-      deleted =
-        check.ok &&
-        (await role
-          .delete(`Booster role cleanup: ${reason}`)
-          .then(() => true)
-          .catch(() => false));
-      if (!deleted) await stripRoleFromHolders(guild, role.id, record);
+    const roleCheck = await resolveManageableRole(guild, record.roleId);
+    if (roleCheck.ok) {
+      roleName = roleCheck.role.name;
+      deleted = await roleCheck.role
+        .delete(`Booster role cleanup: ${reason}`)
+        .then(() => true)
+        .catch(() => false);
+      if (!deleted) await stripRoleFromHolders(guild, roleCheck.role.id, record);
       shouldCleanup = deleted;
+    } else if (roleCheck.role) {
+      roleName = roleCheck.role.name;
+      if (roleCheck.role.id === guild.id || roleCheck.role.managed) return false;
+      await stripRoleFromHolders(guild, roleCheck.role.id, record);
+      shouldCleanup = false;
     } else {
       deleted = true;
       shouldCleanup = true;

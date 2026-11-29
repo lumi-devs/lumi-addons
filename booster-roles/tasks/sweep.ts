@@ -1,4 +1,8 @@
-import type { ModuleServices, TaskDefinition } from "@lumi/module-kit";
+import {
+  type ModuleServices,
+  resolveMember,
+  type TaskDefinition,
+} from "@lumi/module-kit";
 import type { Guild } from "discord.js";
 import { getConfig, ModuleName, type Config } from "../config.js";
 import {
@@ -10,7 +14,6 @@ import {
 import {
   cleanupRoleRecordUnlocked,
   deleteBoosterRoleUnlocked,
-  fetchMember,
   fetchRole,
   isEligible,
   retryPendingRemovals,
@@ -39,7 +42,7 @@ async function sweepRole(
         return;
       }
 
-      const owner = await fetchMember(guild, fresh.ownerId);
+      const owner = await resolveMember(guild, fresh.ownerId);
       if (owner && isEligible(owner, config)) {
         if (fresh.graceUntil !== null) {
           fresh.graceUntil = null;
@@ -51,7 +54,7 @@ async function sweepRole(
             .catch(() => undefined);
         }
         for (const shareId of fresh.shares) {
-          const friend = await fetchMember(guild, shareId);
+          const friend = await resolveMember(guild, shareId);
           if (friend && !friend.roles.cache.has(role.id)) {
             await friend.roles
               .add(role, "Recovering shared booster role")

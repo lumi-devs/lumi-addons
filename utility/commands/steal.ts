@@ -7,6 +7,7 @@ import {
 } from "discord.js";
 import {
   type CommandDefinition,
+  mapWithConcurrency,
   requireGuild,
   requireGuildId,
   safeFetchImage,
@@ -188,28 +189,6 @@ async function createEmoji(
   } catch (error) {
     return { error: describeEmojiError(error) };
   }
-}
-
-async function mapWithConcurrency<T, R>(
-  items: readonly T[],
-  limit: number,
-  fn: (item: T) => Promise<R>,
-): Promise<R[]> {
-  const results = new Array<R>(items.length);
-  let nextIndex = 0;
-  const workerCount = Math.min(limit, items.length);
-  await Promise.all(
-    Array.from({ length: workerCount }, async () => {
-      while (nextIndex < items.length) {
-        const index = nextIndex++;
-        const item = items[index];
-        if (item !== undefined) {
-          results[index] = await fn(item);
-        }
-      }
-    }),
-  );
-  return results;
 }
 
 export async function stealEmojis(

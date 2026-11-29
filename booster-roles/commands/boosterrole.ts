@@ -1,10 +1,11 @@
 import {
-  canManageRole,
   type CommandDefinition,
   hasPermitAccess,
   type ModuleServices,
   requireGuild,
   requireGuildId,
+  resolveManageableRole,
+  resolveMember,
 } from "@lumi/module-kit";
 import {
   ephemeralCard,
@@ -27,7 +28,6 @@ import {
 } from "../data.js";
 import {
   deleteBoosterRole,
-  fetchMember,
   isEligible,
   loadOwnedRole,
   loadSharedRoles,
@@ -184,27 +184,24 @@ async function runDeleteRole(
   guildId: string,
 ): Promise<void> {
   const selected = interaction.options.getRole("role", true);
-  const role = await guild.roles.fetch(selected.id).catch(() => null);
-  if (!role) {
-    await interaction.reply(
-      ephemeralCard(
-        makeErrorCard("Role Not Found", "That role no longer exists."),
-      ),
-    );
-    return;
-  }
-  const manageCheck = canManageRole(guild, role);
-  if (!manageCheck.ok) {
-    await interaction.reply(
-      ephemeralCard(
-        makeErrorCard(
-          "Can't Delete That Role",
-          manageCheck.reason ?? "I can't manage that role.",
+  const roleCheck = await resolveManageableRole(guild, selected.id);
+  if (!roleCheck.ok) {
+    if (!roleCheck.role) {
+      await interaction.reply(
+        ephemeralCard(
+          makeErrorCard("Role Not Found", "That role no longer exists."),
         ),
+      );
+      return;
+    }
+    await interaction.reply(
+      ephemeralCard(
+        makeErrorCard("Can't Delete That Role", roleCheck.reason),
       ),
     );
     return;
   }
+  const role = roleCheck.role;
 
   const config = await getConfig(services, guildId);
   if (
@@ -528,7 +525,7 @@ const boosterRoleCommand: CommandDefinition = {
       name: role.name,
     }));
 
-    const member = await fetchMember(guild, interaction.user.id);
+    const member = await resolveMember(guild, interaction.user.id);
     if (member && isEligible(member, config)) {
       await interaction.reply(
         ephemeralCard(

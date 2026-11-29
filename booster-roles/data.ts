@@ -8,7 +8,6 @@ export const BlacklistKey = "blacklist";
 const RoleListPrefix = "role";
 const RoleCacheTtlMs = 30_000;
 const NegativeOwnerCacheTtlMs = 15_000;
-const NoRoleSentinel = "__none__";
 
 const RoleRecordSchema = z.object({
   roleId: z.string(),
@@ -48,7 +47,7 @@ async function cacheGet<T>(
 ): Promise<T | null> {
   if (!services.cache) return null;
   try {
-    return (await services.cache.get(key)) as T | null;
+    return await services.cache.get<T>(key);
   } catch (error) {
     services.observability.logger.warn("booster-roles cache get failed", {
       key,
@@ -128,41 +127,53 @@ export async function getRoleByOwner(
   guildId: string,
   ownerId: string,
 ): Promise<RoleRecord | null> {
-  const cachedId = await cacheGet<string>(
-    services,
-    ownerCacheKey(guildId, ownerId),
-  );
-  if (cachedId === NoRoleSentinel) {
+  const key = ownerCacheKey(guildId, ownerId);
+  let loaded = false;
+  const loadOwnerRoleId = async (): Promise<string | null> => {
+    loaded = true;
+    const index = await getUserRoleIndex(services, guildId, ownerId);
+    for (const roleId of index.owned) {
+      const record = await getRoleById(services, guildId, roleId);
+      if (!record || record.ownerId !== ownerId) {
+        await removeOwnedRole(services, guildId, ownerId, roleId);
+        continue;
+      }
+      return record.roleId;
+    }
     return null;
-  }
-  if (cachedId) {
-    const cachedRecord = await getRoleById(services, guildId, cachedId);
-    if (cachedRecord?.ownerId === ownerId) return cachedRecord;
-    await cacheDel(services, ownerCacheKey(guildId, ownerId));
+  };
+
+  let roleId: string | null;
+  if (services.cache) {
+    try {
+      roleId = await services.cache.getOrLoad<string | null>(
+        key,
+        RoleCacheTtlMs,
+        loadOwnerRoleId,
+        { negativeTtlMs: NegativeOwnerCacheTtlMs },
+      );
+    } catch (error) {
+      services.observability.logger.warn("booster-roles cache getOrLoad failed", {
+        key,
+        error,
+      });
+      roleId = await loadOwnerRoleId();
+    }
+  } else {
+    roleId = await loadOwnerRoleId();
   }
 
-  const index = await getUserRoleIndex(services, guildId, ownerId);
-  for (const roleId of index.owned) {
-    const record = await getRoleById(services, guildId, roleId);
-    if (!record || record.ownerId !== ownerId) {
-      await removeOwnedRole(services, guildId, ownerId, roleId);
-      continue;
-    }
-    await cacheSet(
-      services,
-      ownerCacheKey(guildId, ownerId),
-      record.roleId,
-      RoleCacheTtlMs,
-    );
-    return record;
-  }
-  await cacheSet(
-    services,
-    ownerCacheKey(guildId, ownerId),
-    NoRoleSentinel,
-    NegativeOwnerCacheTtlMs,
-  );
-  return null;
+  if (!roleId) return null;
+  const record = await getRoleById(services, guildId, roleId);
+  if (record?.ownerId === ownerId) return record;
+
+  await cacheDel(services, key);
+  if (loaded) return null;
+
+  const freshId = await loadOwnerRoleId();
+  if (!freshId) return null;
+  const freshRecord = await getRoleById(services, guildId, freshId);
+  return freshRecord?.ownerId === ownerId ? freshRecord : null;
 }
 
 export async function setRoleRecord(

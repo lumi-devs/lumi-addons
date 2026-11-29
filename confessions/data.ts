@@ -104,7 +104,7 @@ export async function readSalt(
 ): Promise<string | null> {
   const key = saltCacheKey(guildId);
   if (services.cache) {
-    const cached = await services.cache.get(key);
+    const cached = await services.cache.get<string>(key);
     if (typeof cached === "string" && cached.length > 0) {
       return cached;
     }
@@ -288,18 +288,15 @@ export async function listRecentConfessions(
   const items: ConfessionListItem[] = [];
   for (let offset = 0; offset < numbers.length; offset += 50) {
     const chunk = numbers.slice(offset, offset + 50);
-    const values = await Promise.all(
-      chunk.map((number) =>
-        services.helpers.moduleData.get<ConfessionIndex>(
-          guildId,
-          ModuleName,
-          GuildTarget,
-          `${IndexPrefix}${number}`,
-        ),
-      ),
+    const keys = chunk.map((number) => `${IndexPrefix}${number}`);
+    const values = await services.helpers.moduleData.getMany<ConfessionIndex>(
+      guildId,
+      ModuleName,
+      GuildTarget,
+      keys,
     );
     for (let i = 0; i < chunk.length; i += 1) {
-      const index = values[i];
+      const index = values[keys[i]!];
       if (index) {
         items.push({ number: chunk[i]!, index });
       }
@@ -496,7 +493,7 @@ export async function isBanned(
     return record !== null;
   };
   if (!services.cache) return loader();
-  const cached = await services.cache.getOrLoad(
+  const cached = await services.cache.getOrLoad<boolean>(
     banCacheKey(guildId, authorHash),
     StatusCacheTtlMs,
     loader,
@@ -585,7 +582,7 @@ export async function hasReplyDmOptOut(
     return marker !== null;
   };
   if (!services.cache) return loader();
-  const cached = await services.cache.getOrLoad(
+  const cached = await services.cache.getOrLoad<boolean>(
     dmOptOutCacheKey(guildId, userId),
     StatusCacheTtlMs,
     loader,
