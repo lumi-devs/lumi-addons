@@ -1,10 +1,10 @@
-import type { ModuleServices } from "@lumi/module-kit";
 import {
-  type Guild,
-  type GuildMember,
-  PermissionFlagsBits,
-} from "discord.js";
-import { getGranted, listRules, setGranted } from "./data.js";
+  canManageRole,
+  type ModuleServices,
+  withKeyLock,
+} from "@lumi/module-kit";
+import { type Guild, type GuildMember, PermissionFlagsBits } from "discord.js";
+import { getGranted, listRules, ModuleName, setGranted } from "./data.js";
 import { matchRuleRoles, type ActivitySnapshot } from "./logic.js";
 
 const RoleChangeReason = "Activity role matches presence";
@@ -27,42 +27,12 @@ export function roleAvailability(
       reason: "That role no longer exists in this server.",
     };
   }
-  if (role.id === guild.id) {
+  const check = canManageRole(guild, role);
+  if (!check.ok) {
     return {
       ok: false,
       missing: false,
-      reason: "The @everyone role cannot be assigned.",
-    };
-  }
-  if (role.managed) {
-    return {
-      ok: false,
-      missing: false,
-      reason:
-        "That role is managed by an integration and cannot be assigned manually.",
-    };
-  }
-  const me = guild.members.me;
-  if (!me) {
-    return {
-      ok: false,
-      missing: false,
-      reason: "I am not a member of this server.",
-    };
-  }
-  if (!me.permissions.has(PermissionFlagsBits.ManageRoles)) {
-    return {
-      ok: false,
-      missing: false,
-      reason: "I need the **Manage Roles** permission to assign roles.",
-    };
-  }
-  if (role.position >= me.roles.highest.position) {
-    return {
-      ok: false,
-      missing: false,
-      reason:
-        "That role is above my highest role. Move my role above it first.",
+      reason: check.reason ?? "Cannot manage this role.",
     };
   }
   return { ok: true, missing: false, reason: "" };
@@ -125,12 +95,6 @@ async function reconcileOnce(
   const skipped: string[] = [];
   const manager = canManageMember(guild, member);
   const beforeKey = [...grantedBefore].sort().join(":");
-  let persistedKey = beforeKey;
-
-  const persistGranted = async (): Promise<void> => {
-    await setGranted(services, guild.id, member.id, [...nextGranted]);
-    persistedKey = [...nextGranted].sort().join(":");
-  };
 
   for (const roleId of grantedBefore) {
     if (desired.has(roleId)) continue;
@@ -168,28 +132,42 @@ async function reconcileOnce(
       continue;
     }
     try {
-      nextGranted.add(roleId);
-      await persistGranted();
       await member.roles.add(roleId, RoleChangeReason);
+      nextGranted.add(roleId);
       added.push(roleId);
     } catch (error) {
-      if (nextGranted.delete(roleId)) {
-        await persistGranted().catch(() => undefined);
-      }
       skipped.push(roleId);
       logRoleFailure(services, guild.id, member.id, roleId, error);
     }
   }
 
   const afterKey = [...nextGranted].sort().join(":");
-  if (persistedKey !== afterKey) {
+  if (beforeKey !== afterKey) {
     await setGranted(services, guild.id, member.id, [...nextGranted]);
   }
 
   return { matched, added, removed, skipped };
 }
 
-const reconcileQueue = new Map<string, Promise<ReconcileOutcome>>();
+interface PendingReconcile {
+  activities: readonly ActivitySnapshot[];
+  promise: Promise<ReconcileOutcome>;
+}
+
+const activeReconciles = new Map<string, Promise<ReconcileOutcome>>();
+const pendingReconciles = new Map<string, PendingReconcile>();
+
+function runLockedReconcile(
+  services: ModuleServices,
+  guild: Guild,
+  member: GuildMember,
+  activities: readonly ActivitySnapshot[],
+): Promise<ReconcileOutcome> {
+  const lockKey = `${ModuleName}:reconcile:${guild.id}:${member.id}`;
+  return withKeyLock(services, lockKey, () =>
+    reconcileOnce(services, guild, member, activities),
+  );
+}
 
 export function reconcileMember(
   services: ModuleServices,
@@ -198,23 +176,52 @@ export function reconcileMember(
   activities: readonly ActivitySnapshot[],
 ): Promise<ReconcileOutcome> {
   const key = `${guild.id}:${member.id}`;
-  const previous = reconcileQueue.get(key) ?? Promise.resolve();
-  const run = previous.then(
-    () => reconcileOnce(services, guild, member, activities),
-    () => reconcileOnce(services, guild, member, activities),
-  );
-  const holder: { promise: Promise<ReconcileOutcome> | null } = {
-    promise: null,
+  const active = activeReconciles.get(key);
+  if (!active) {
+    const promise = runLockedReconcile(
+      services,
+      guild,
+      member,
+      activities,
+    ).finally(() => {
+      if (activeReconciles.get(key) === promise) {
+        activeReconciles.delete(key);
+      }
+    });
+    activeReconciles.set(key, promise);
+    return promise;
+  }
+
+  const existingPending = pendingReconciles.get(key);
+  if (existingPending) {
+    existingPending.activities = activities;
+    return existingPending.promise;
+  }
+
+  const pending: PendingReconcile = {
+    activities,
+    promise: Promise.resolve(EmptyOutcome),
   };
-  const tracked = run.finally(() => {
-    if (
-      holder.promise !== null &&
-      reconcileQueue.get(key) === holder.promise
-    ) {
-      reconcileQueue.delete(key);
-    }
-  });
-  holder.promise = tracked;
-  reconcileQueue.set(key, tracked);
-  return tracked;
+  const nextPromise = active
+    .catch(() => undefined)
+    .then(() => {
+      if (pendingReconciles.get(key) === pending) {
+        pendingReconciles.delete(key);
+      }
+      const run = runLockedReconcile(
+        services,
+        guild,
+        member,
+        pending.activities,
+      ).finally(() => {
+        if (activeReconciles.get(key) === run) {
+          activeReconciles.delete(key);
+        }
+      });
+      activeReconciles.set(key, run);
+      return run;
+    });
+  pending.promise = nextPromise;
+  pendingReconciles.set(key, pending);
+  return nextPromise;
 }

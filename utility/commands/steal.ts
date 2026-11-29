@@ -1,7 +1,3 @@
-import { lookup } from "node:dns/promises";
-import * as http from "node:http";
-import * as https from "node:https";
-import { isIP } from "node:net";
 import {
   DiscordAPIError,
   type Guild,
@@ -9,27 +5,32 @@ import {
   PermissionFlagsBits,
   SlashCommandBuilder,
 } from "discord.js";
-import type { CommandDefinition } from "@lumi/module-kit";
+import {
+  type CommandDefinition,
+  requireGuild,
+  requireGuildId,
+  safeFetchImage,
+} from "@lumi/module-kit";
 import { ephemeralCard, makeErrorCard } from "@lumi/ui";
 import { type StealOutcome, type StolenEmoji, stealResultCard } from "../ui.js";
 
 const ModuleName = "utility";
 const MAX_STEALS = 5;
+const DOWNLOAD_CONCURRENCY = 3;
 const MAX_IMAGE_BYTES = 256 * 1024;
 const DOWNLOAD_TIMEOUT_MS = 10_000;
-const MAX_REDIRECTS = 3;
 const EMOJI_PATTERN = /<(a?):([A-Za-z0-9_]+):(\d+)>/g;
 const MESSAGE_ID_PATTERN = /^\d{15,25}$/;
 const NAME_PATTERN = /^[A-Za-z0-9_]{2,32}$/;
 const DISCORD_HOST_PATTERN = /^(?:(?:www|canary|ptb)\.)?discord(?:app)?\.com$/i;
 
-interface ParsedEmoji {
+export interface ParsedEmoji {
   animated: boolean;
   name: string;
   id: string;
 }
 
-interface MessageRef {
+export interface MessageRef {
   guildId: string | null;
   channelId: string;
   messageId: string;
@@ -43,14 +44,6 @@ interface DownloadError {
   error: string;
 }
 
-interface PinnedResponse {
-  status: number;
-  ok: boolean;
-  headers: { get(name: string): string | null };
-  body: AsyncIterable<Uint8Array> | null;
-  cancel(): void;
-}
-
 function parseHttpUrl(value: string): URL | null {
   try {
     const url = new URL(value);
@@ -61,7 +54,7 @@ function parseHttpUrl(value: string): URL | null {
   }
 }
 
-function parseMessageRef(
+export function parseMessageRef(
   input: string,
   currentGuildId: string,
   currentChannelId: string,
@@ -89,7 +82,7 @@ function parseMessageRef(
   return { guildId, channelId, messageId };
 }
 
-function parseEmojis(contents: readonly string[]): ParsedEmoji[] {
+export function parseEmojis(contents: readonly string[]): ParsedEmoji[] {
   const seen = new Map<string, ParsedEmoji>();
   for (const content of contents) {
     for (const match of content.matchAll(EMOJI_PATTERN)) {
@@ -102,7 +95,7 @@ function parseEmojis(contents: readonly string[]): ParsedEmoji[] {
   return [...seen.values()];
 }
 
-function sanitizeName(raw: string): string {
+export function sanitizeName(raw: string): string {
   const dot = raw.lastIndexOf(".");
   const base = dot >= 0 ? raw.slice(0, dot) : raw;
   let name = base
@@ -122,222 +115,6 @@ function inferNameFromUrl(url: URL): string {
   } catch {
     return sanitizeName(last);
   }
-}
-
-function isPrivateIpv4(host: string): boolean {
-  const parts = host.split(".");
-  if (parts.length !== 4) return false;
-  const octets = parts.map((part) => Number(part));
-  if (octets.some((octet) => !Number.isInteger(octet) || octet < 0 || octet > 255)) {
-    return false;
-  }
-  const first = octets[0]!;
-  const second = octets[1]!;
-  return (
-    first === 0 ||
-    first === 10 ||
-    first === 127 ||
-    (first === 169 && second === 254) ||
-    (first === 172 && second >= 16 && second <= 31) ||
-    (first === 192 && second === 168) ||
-    (first === 100 && second >= 64 && second <= 127) ||
-    (first === 198 && (second === 18 || second === 19)) ||
-    first >= 224
-  );
-}
-
-function ipv6Groups(value: string): number[] | null {
-  const [head, tail] = value.split("::");
-  const parse = (part: string): number[] | null => {
-    if (part.includes(".")) {
-      if (isIP(part) !== 4) return null;
-      const octets = part.split(".").map((octet) => Number(octet));
-      const [a = 0, b = 0, c = 0, d = 0] = octets;
-      return [(a << 8) | b, (c << 8) | d];
-    }
-    const group = Number.parseInt(part, 16);
-    if (
-      !Number.isInteger(group) ||
-      group < 0 ||
-      group > 0xffff ||
-      !/^[0-9a-f]{1,4}$/.test(part)
-    ) {
-      return null;
-    }
-    return [group];
-  };
-  const headGroups: number[] = [];
-  for (const part of head ? head.split(":") : []) {
-    const groups = parse(part);
-    if (!groups) return null;
-    headGroups.push(...groups);
-  }
-  const tailGroups: number[] = [];
-  for (const part of tail ? tail.split(":") : []) {
-    const groups = parse(part);
-    if (!groups) return null;
-    tailGroups.push(...groups);
-  }
-  const groups = value.includes("::")
-    ? [
-        ...headGroups,
-        ...Array(Math.max(0, 8 - headGroups.length - tailGroups.length)).fill(0),
-        ...tailGroups,
-      ]
-    : [...headGroups, ...tailGroups];
-  return groups.length === 8 ? groups : null;
-}
-
-function mappedIpv4(value: string): string | null {
-  const groups = ipv6Groups(value);
-  if (!groups) return null;
-  const isMapped =
-    groups.slice(0, 5).every((group) => group === 0) &&
-    (groups[5] === 0xffff || groups.slice(0, 6).every((group) => group === 0));
-  if (!isMapped) return null;
-  const high = groups[6] ?? 0;
-  const low = groups[7] ?? 0;
-  return `${high >> 8}.${high & 0xff}.${low >> 8}.${low & 0xff}`;
-}
-
-function isPrivateIpv6(host: string): boolean {
-  const value = host.replace(/^\[|\]$/g, "").toLowerCase();
-  const groups = ipv6Groups(value);
-  if (!groups) return true;
-  if (groups.every((group) => group === 0)) return true;
-  if (groups.slice(0, 7).every((group) => group === 0) && groups[7] === 1) {
-    return true;
-  }
-  const mapped = mappedIpv4(value);
-  if (mapped) return isPrivateIpv4(mapped);
-  if (
-    groups[0] === 0x64 &&
-    groups[1] === 0xff9b &&
-    groups.slice(2, 6).every((group) => group === 0)
-  ) {
-    const high = groups[6] ?? 0;
-    const low = groups[7] ?? 0;
-    if (isPrivateIpv4(`${high >> 8}.${high & 0xff}.${low >> 8}.${low & 0xff}`)) {
-      return true;
-    }
-  }
-  if (groups[0] === 0x2002) return true;
-  const first = groups[0] ?? 0;
-  if ((first & 0xfe00) === 0xfc00) return true;
-  if ((first & 0xffc0) === 0xfe80) return true;
-  return (first & 0xff00) === 0xff00;
-}
-
-function isBlockedHost(host: string): boolean {
-  const value = host.toLowerCase().replace(/\.$/, "").replace(/^\[|\]$/g, "");
-  if (!value) return true;
-  if (
-    value === "localhost" ||
-    value.endsWith(".localhost") ||
-    value.endsWith(".local") ||
-    value.endsWith(".internal")
-  ) {
-    return true;
-  }
-  const version = isIP(value);
-  if (version === 4) return isPrivateIpv4(value);
-  if (version === 6) return isPrivateIpv6(value);
-  return false;
-}
-
-async function resolveSafeImage(
-  value: string,
-): Promise<{ url: URL; address: string } | null> {
-  const url = parseHttpUrl(value);
-  if (!url || url.username || url.password) return null;
-  const host = url.hostname.replace(/^\[|\]$/g, "");
-  if (isBlockedHost(host)) return null;
-  if (isIP(host) !== 0) return { url, address: host };
-  try {
-    const records = await lookup(host, { all: true, verbatim: true });
-    if (
-      records.length === 0 ||
-      records.some((record) => isBlockedHost(record.address))
-    ) {
-      return null;
-    }
-    const record = records.find((entry) => entry.family === 4) ?? records[0];
-    return record ? { url, address: record.address } : null;
-  } catch {
-    return null;
-  }
-}
-
-function requestPinned(url: URL, address: string): Promise<PinnedResponse> {
-  return new Promise((resolve, reject) => {
-    const hostname = url.hostname.replace(/^\[|\]$/g, "");
-    const options = {
-      protocol: url.protocol,
-      hostname: address,
-      port: url.port || undefined,
-      path: `${url.pathname || "/"}${url.search}`,
-      method: "GET",
-      headers: { Host: url.host, "User-Agent": "Lumi/2" },
-      signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS),
-    };
-    const onResponse = (response: http.IncomingMessage) => {
-      const status = response.statusCode ?? 0;
-      resolve({
-        status,
-        ok: status >= 200 && status < 300,
-        headers: {
-          get: (name) => {
-            const header = response.headers[name.toLowerCase()];
-            return Array.isArray(header)
-              ? header.join(", ")
-              : (header ?? null);
-          },
-        },
-        body: response,
-        cancel: () => response.destroy(),
-      });
-    };
-    const request =
-      url.protocol === "https:"
-        ? https.request(
-            {
-              ...options,
-              ...(isIP(hostname) === 0 ? { servername: hostname } : {}),
-              rejectUnauthorized: true,
-            },
-            onResponse,
-          )
-        : http.request(options, onResponse);
-    request.on("error", reject);
-    request.end();
-  });
-}
-
-async function readCapped(
-  response: PinnedResponse,
-  limit: number,
-): Promise<Buffer | null> {
-  const declared = Number(response.headers.get("content-length"));
-  if (Number.isFinite(declared) && declared > limit) return null;
-  const body = response.body;
-  if (!body) return null;
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  try {
-    for await (const value of body) {
-      const chunk = Buffer.isBuffer(value) ? value : Buffer.from(value);
-      total += chunk.byteLength;
-      if (total > limit) {
-        response.cancel();
-        return null;
-      }
-      chunks.push(chunk);
-    }
-  } catch {
-    response.cancel();
-    return null;
-  }
-  return Buffer.concat(chunks);
 }
 
 function detectImageType(data: Buffer): "png" | "jpeg" | "gif" | null {
@@ -360,59 +137,27 @@ function detectImageType(data: Buffer): "png" | "jpeg" | "gif" | null {
   return null;
 }
 
-async function fetchImageResponse(
+export async function downloadImage(
   value: string,
-): Promise<PinnedResponse | DownloadError> {
-  let current = value;
-  for (let hop = 0; hop <= MAX_REDIRECTS; hop += 1) {
-    const safe = await resolveSafeImage(current);
-    if (!safe) {
-      return { error: "That URL is not allowed." };
-    }
-    let response: PinnedResponse;
-    try {
-      response = await requestPinned(safe.url, safe.address);
-    } catch {
-      return { error: "Could not download the image." };
-    }
-    if (response.status < 300 || response.status >= 400) {
-      return response;
-    }
-    const location = response.headers.get("location");
-    response.cancel();
-    if (!location || hop === MAX_REDIRECTS) {
-      return { error: "Could not download the image." };
-    }
-    try {
-      current = new URL(location, current).toString();
-    } catch {
-      return { error: "That URL is not allowed." };
-    }
+  fetchImage: typeof safeFetchImage = safeFetchImage,
+): Promise<DownloadResult | DownloadError> {
+  let fetched: { buffer: Buffer; contentType: string };
+  try {
+    fetched = await fetchImage(value, {
+      maxBytes: MAX_IMAGE_BYTES,
+      timeoutMs: DOWNLOAD_TIMEOUT_MS,
+    });
+  } catch (error) {
+    const message =
+      error instanceof Error && error.message
+        ? error.message
+        : "Could not download the image.";
+    return { error: message };
   }
-  return { error: "Could not download the image." };
-}
-
-async function downloadImage(value: string): Promise<DownloadResult | DownloadError> {
-  const response = await fetchImageResponse(value);
-  if ("error" in response) return response;
-  if (!response.ok) {
-    return { error: `Could not download the image (HTTP ${response.status}).` };
-  }
-  const contentType =
-    (response.headers.get("content-type") ?? "").split(";")[0]?.trim().toLowerCase() ?? "";
-  if (
-    contentType &&
-    contentType !== "application/octet-stream" &&
-    !contentType.startsWith("image/")
-  ) {
-    return { error: "That URL does not point to an image." };
-  }
-  const data = await readCapped(response, MAX_IMAGE_BYTES);
-  if (!data) return { error: "Images must be 256 KB or smaller." };
-  if (!detectImageType(data)) {
+  if (!detectImageType(fetched.buffer)) {
     return { error: "Unsupported image format. Use PNG, JPEG, or GIF." };
   }
-  return { data };
+  return { data: fetched.buffer };
 }
 
 function describeEmojiError(error: unknown): string {
@@ -445,10 +190,33 @@ async function createEmoji(
   }
 }
 
-async function stealEmojis(
+async function mapWithConcurrency<T, R>(
+  items: readonly T[],
+  limit: number,
+  fn: (item: T) => Promise<R>,
+): Promise<R[]> {
+  const results = new Array<R>(items.length);
+  let nextIndex = 0;
+  const workerCount = Math.min(limit, items.length);
+  await Promise.all(
+    Array.from({ length: workerCount }, async () => {
+      while (nextIndex < items.length) {
+        const index = nextIndex++;
+        const item = items[index];
+        if (item !== undefined) {
+          results[index] = await fn(item);
+        }
+      }
+    }),
+  );
+  return results;
+}
+
+export async function stealEmojis(
   guild: Guild,
   emojis: readonly ParsedEmoji[],
   customName: string | null,
+  fetchImage: typeof safeFetchImage = safeFetchImage,
 ): Promise<StealOutcome> {
   const targets = emojis.slice(0, MAX_STEALS);
   if (targets.length === 0) {
@@ -460,13 +228,21 @@ async function stealEmojis(
       failed: ["The name option can only be used when stealing a single emoji."],
     };
   }
+  const downloaded = await mapWithConcurrency(
+    targets,
+    DOWNLOAD_CONCURRENCY,
+    async (target) => {
+      const name = customName ?? sanitizeName(target.name);
+      const image = await downloadImage(
+        `https://cdn.discordapp.com/emojis/${target.id}.${target.animated ? "gif" : "png"}`,
+        fetchImage,
+      );
+      return { name, image };
+    },
+  );
   const stolen: StolenEmoji[] = [];
   const failed: string[] = [];
-  for (const target of targets) {
-    const name = customName ?? sanitizeName(target.name);
-    const image = await downloadImage(
-      `https://cdn.discordapp.com/emojis/${target.id}.${target.animated ? "gif" : "png"}`,
-    );
+  for (const { name, image } of downloaded) {
     if ("error" in image) {
       failed.push(`:${name}: ${image.error}`);
       continue;
@@ -555,17 +331,17 @@ export const stealCommand: CommandDefinition = {
         .setDescription("Name for the new emoji (letters, numbers, underscores)")
         .setRequired(false),
     ),
+  guildOnly: true,
   async execute(interaction, services) {
-    const guild = interaction.guild;
-    if (!guild) {
-      await interaction.reply(
-        ephemeralCard(
-          makeErrorCard("Guild Only", "This command only works inside a server."),
-        ),
-      );
-      return;
-    }
-    if (!services.modules.isEnabled(guild.id, ModuleName)) {
+    const guild = requireGuild(
+      interaction,
+      "This command only works inside a server.",
+    );
+    const guildId = requireGuildId(
+      interaction,
+      "This command only works inside a server.",
+    );
+    if (!services.modules.isEnabled(guildId, ModuleName)) {
       await interaction.reply(
         ephemeralCard(
           makeErrorCard("Module Disabled", "The Utility module is disabled in this server."),

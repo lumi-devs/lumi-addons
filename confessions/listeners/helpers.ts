@@ -39,7 +39,7 @@ export async function replyEphemeral(
   }
 }
 
-export async function requireGuild(
+export async function requireEnabledGuild(
   interaction: Interaction,
   services: ModuleServices,
 ): Promise<string | null> {

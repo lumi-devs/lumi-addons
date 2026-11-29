@@ -8,8 +8,8 @@ import {
   type RoleRecord,
 } from "../data.js";
 import {
-  cleanupRoleRecord,
-  deleteBoosterRole,
+  cleanupRoleRecordUnlocked,
+  deleteBoosterRoleUnlocked,
   fetchMember,
   fetchRole,
   isEligible,
@@ -31,13 +31,11 @@ async function sweepRole(
     `role:${guild.id}:${current.roleId}`,
     async () => {
       const fresh = await getRoleById(services, guild.id, current.roleId);
-      if (!fresh) {
-        await cleanupRoleRecord(services, guild.id, current);
-        return;
-      }
+      if (!fresh) return;
+
       const role = await fetchRole(guild, fresh.roleId);
       if (!role) {
-        await cleanupRoleRecord(services, guild.id, fresh);
+        await cleanupRoleRecordUnlocked(services, guild.id, fresh);
         return;
       }
 
@@ -64,7 +62,7 @@ async function sweepRole(
       }
 
       if (fresh.graceUntil !== null && fresh.graceUntil <= Date.now()) {
-        await deleteBoosterRole(
+        await deleteBoosterRoleUnlocked(
           services,
           guild.id,
           fresh,
@@ -76,7 +74,7 @@ async function sweepRole(
       if (fresh.graceUntil !== null) return;
 
       if (config.graceHours <= 0) {
-        await deleteBoosterRole(
+        await deleteBoosterRoleUnlocked(
           services,
           guild.id,
           fresh,

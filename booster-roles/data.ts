@@ -1,4 +1,4 @@
-import type { ModuleServices } from "@lumi/module-kit";
+import { type ModuleServices, withKeyLock } from "@lumi/module-kit";
 import { z } from "zod";
 import { moduleNameOf } from "./config.js";
 
@@ -7,6 +7,8 @@ export const UserRolesKey = "roles";
 export const BlacklistKey = "blacklist";
 const RoleListPrefix = "role";
 const RoleCacheTtlMs = 30_000;
+const NegativeOwnerCacheTtlMs = 15_000;
+const NoRoleSentinel = "__none__";
 
 const RoleRecordSchema = z.object({
   roleId: z.string(),
@@ -44,9 +46,14 @@ async function cacheGet<T>(
   services: ModuleServices,
   key: string,
 ): Promise<T | null> {
+  if (!services.cache) return null;
   try {
-    return await services.helpers.cache.get<T>(key);
-  } catch {
+    return (await services.cache.get(key)) as T | null;
+  } catch (error) {
+    services.observability.logger.warn("booster-roles cache get failed", {
+      key,
+      error,
+    });
     return null;
   }
 }
@@ -57,10 +64,14 @@ async function cacheSet(
   value: unknown,
   ttlMs: number,
 ): Promise<void> {
+  if (!services.cache) return;
   try {
-    await services.helpers.cache.set(key, value, ttlMs);
-  } catch {
-    return;
+    await services.cache.set(key, value, ttlMs);
+  } catch (error) {
+    services.observability.logger.warn("booster-roles cache set failed", {
+      key,
+      error,
+    });
   }
 }
 
@@ -68,10 +79,14 @@ async function cacheDel(
   services: ModuleServices,
   key: string,
 ): Promise<void> {
+  if (!services.cache) return;
   try {
-    await services.helpers.cache.del(key);
-  } catch {
-    return;
+    await services.cache.delete(key);
+  } catch (error) {
+    services.observability.logger.warn("booster-roles cache delete failed", {
+      key,
+      error,
+    });
   }
 }
 
@@ -117,6 +132,9 @@ export async function getRoleByOwner(
     services,
     ownerCacheKey(guildId, ownerId),
   );
+  if (cachedId === NoRoleSentinel) {
+    return null;
+  }
   if (cachedId) {
     const cachedRecord = await getRoleById(services, guildId, cachedId);
     if (cachedRecord?.ownerId === ownerId) return cachedRecord;
@@ -138,6 +156,12 @@ export async function getRoleByOwner(
     );
     return record;
   }
+  await cacheSet(
+    services,
+    ownerCacheKey(guildId, ownerId),
+    NoRoleSentinel,
+    NegativeOwnerCacheTtlMs,
+  );
   return null;
 }
 
@@ -246,15 +270,32 @@ export async function saveUserRoleIndex(
   );
 }
 
+async function mutateUserRoleIndex(
+  services: ModuleServices,
+  guildId: string,
+  userId: string,
+  mutate: (index: UserRoleIndex) => void,
+): Promise<void> {
+  await withKeyLock(
+    services,
+    `booster-roles:user-index:${guildId}:${userId}`,
+    async () => {
+      const index = await getUserRoleIndex(services, guildId, userId);
+      mutate(index);
+      await saveUserRoleIndex(services, guildId, userId, index);
+    },
+  );
+}
+
 export async function addOwnedRole(
   services: ModuleServices,
   guildId: string,
   userId: string,
   roleId: string,
 ): Promise<void> {
-  const index = await getUserRoleIndex(services, guildId, userId);
-  if (!index.owned.includes(roleId)) index.owned.push(roleId);
-  await saveUserRoleIndex(services, guildId, userId, index);
+  await mutateUserRoleIndex(services, guildId, userId, (index) => {
+    if (!index.owned.includes(roleId)) index.owned.push(roleId);
+  });
 }
 
 export async function removeOwnedRole(
@@ -263,9 +304,9 @@ export async function removeOwnedRole(
   userId: string,
   roleId: string,
 ): Promise<void> {
-  const index = await getUserRoleIndex(services, guildId, userId);
-  index.owned = index.owned.filter((id) => id !== roleId);
-  await saveUserRoleIndex(services, guildId, userId, index);
+  await mutateUserRoleIndex(services, guildId, userId, (index) => {
+    index.owned = index.owned.filter((id) => id !== roleId);
+  });
 }
 
 export async function addSharedRole(
@@ -274,9 +315,9 @@ export async function addSharedRole(
   userId: string,
   roleId: string,
 ): Promise<void> {
-  const index = await getUserRoleIndex(services, guildId, userId);
-  if (!index.shared.includes(roleId)) index.shared.push(roleId);
-  await saveUserRoleIndex(services, guildId, userId, index);
+  await mutateUserRoleIndex(services, guildId, userId, (index) => {
+    if (!index.shared.includes(roleId)) index.shared.push(roleId);
+  });
 }
 
 export async function removeSharedRole(
@@ -285,9 +326,9 @@ export async function removeSharedRole(
   userId: string,
   roleId: string,
 ): Promise<void> {
-  const index = await getUserRoleIndex(services, guildId, userId);
-  index.shared = index.shared.filter((id) => id !== roleId);
-  await saveUserRoleIndex(services, guildId, userId, index);
+  await mutateUserRoleIndex(services, guildId, userId, (index) => {
+    index.shared = index.shared.filter((id) => id !== roleId);
+  });
 }
 
 export async function getBlacklistRecord(

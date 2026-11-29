@@ -1,4 +1,9 @@
-import type { CommandDefinition } from "@lumi/module-kit";
+import {
+  type CommandDefinition,
+  requireGuild,
+  requireGuildId,
+  withKeyLock,
+} from "@lumi/module-kit";
 import {
   ephemeralCard,
   makeEmptyCard,
@@ -9,18 +14,20 @@ import { MessageFlags, SlashCommandBuilder } from "discord.js";
 import type { ShopItem } from "../data.js";
 import {
   LockTtlMs,
+  ModuleName,
   addInventory,
   consumeInventory,
   findShopItem,
   findShopItemByKey,
   formatMoney,
   getConfig,
+  getInventoryCount,
   getSold,
   grantRole,
   listInventory,
+  listSold,
   parseShopItems,
   releaseStock,
-  requireGuildId,
   reserveStock,
   roleGrantNote,
   roleToggleNote,
@@ -106,8 +113,15 @@ export const shopCommand: CommandDefinition = {
     ),
   guildOnly: true,
   async execute(interaction, services) {
-    const guildId = await requireGuildId(interaction, services);
-    if (!guildId) return;
+    const guildId = requireGuildId(interaction);
+    if (!services.modules.isEnabled(guildId, ModuleName)) {
+      await interaction.reply(
+        ephemeralCard(
+          makeErrorCard("Module Disabled", "Economy Games is disabled here."),
+        ),
+      );
+      return;
+    }
 
     await interaction.deferReply({ flags: MessageFlags.Ephemeral });
 
@@ -136,9 +150,8 @@ export const shopCommand: CommandDefinition = {
         (page - 1) * ShopPageSize,
         page * ShopPageSize,
       );
-      const sold = await Promise.all(
-        pageItems.map((item) => getSold(services, guildId, item.name)),
-      );
+      const soldByKey = await listSold(services, guildId);
+      const sold = pageItems.map((item) => soldByKey.get(item.key) ?? 0);
       await interaction.editReply(
         shopViewCard(pageItems, sold, page, totalPages, items.length),
       );
@@ -157,13 +170,79 @@ export const shopCommand: CommandDefinition = {
         return;
       }
 
-      const reserved = await reserveStock(
+      const price = BigInt(item.price);
+      type BuyOutcome =
+        | { kind: "sold_out" }
+        | { kind: "insufficient" }
+        | { kind: "bought"; count: number; stockLeft: number | null };
+
+      const outcome = await withKeyLock<BuyOutcome>(
         services,
-        guildId,
-        item.name,
-        item.stock,
+        userLockKey(`shop-buy:${item.key}`, guildId, userId),
+        async () => {
+          const reserved = await reserveStock(
+            services,
+            guildId,
+            item.name,
+            item.stock,
+          );
+          if (!reserved) {
+            return { kind: "sold_out" };
+          }
+
+          let paid: boolean;
+          try {
+            paid = await services.helpers.economy.debit(
+              guildId,
+              userId,
+              price,
+              {
+                ledger: { type: "shop_purchase", description: item.name },
+              },
+            );
+          } catch (error) {
+            await releaseStock(services, guildId, item.name, item.stock);
+            throw error;
+          }
+          if (!paid) {
+            await releaseStock(services, guildId, item.name, item.stock);
+            return { kind: "insufficient" };
+          }
+
+          let count: number;
+          try {
+            count = await addInventory(
+              services,
+              guildId,
+              userId,
+              item.name,
+              1,
+            );
+          } catch (error) {
+            await releaseStock(services, guildId, item.name, item.stock);
+            await services.helpers.economy
+              .refund(guildId, userId, price, {
+                type: "shop_refund",
+                description: "Failed shop purchase refund",
+              })
+              .catch(() => undefined);
+            throw error;
+          }
+
+          const stockLeft =
+            item.stock !== null
+              ? Math.max(
+                  0,
+                  item.stock - (await getSold(services, guildId, item.name)),
+                )
+              : null;
+
+          return { kind: "bought", count, stockLeft };
+        },
+        { lockTtlMs: LockTtlMs },
       );
-      if (!reserved) {
+
+      if (outcome.kind === "sold_out") {
         await interaction.editReply(
           ephemeralCard(
             makeErrorCard("Sold Out", `**${item.name}** is sold out.`),
@@ -171,24 +250,7 @@ export const shopCommand: CommandDefinition = {
         );
         return;
       }
-
-      const price = BigInt(item.price);
-      let paid: boolean;
-      try {
-        paid = await services.helpers.economy.debit(
-          guildId,
-          userId,
-          price,
-          {
-            ledger: { type: "shop_purchase", description: item.name },
-          },
-        );
-      } catch (error) {
-        await releaseStock(services, guildId, item.name, item.stock);
-        throw error;
-      }
-      if (!paid) {
-        await releaseStock(services, guildId, item.name, item.stock);
+      if (outcome.kind === "insufficient") {
         await interaction.editReply(
           ephemeralCard(
             makeErrorCard(
@@ -200,33 +262,12 @@ export const shopCommand: CommandDefinition = {
         return;
       }
 
-      let count: number;
-      try {
-        count = await addInventory(
-          services,
-          guildId,
-          userId,
-          item.name,
-          1,
-        );
-      } catch (error) {
-        await releaseStock(services, guildId, item.name, item.stock);
-        await services.helpers.economy
-          .refund(guildId, userId, price, {
-            type: "shop_refund",
-            description: "Failed shop purchase refund",
-          })
-          .catch(() => undefined);
-        throw error;
-      }
-
       const lines = [
         `Purchased **${item.name}** for ${formatMoney(price)}.`,
-        `You own **${count}**.`,
+        `You own **${outcome.count}**.`,
       ];
-      if (item.stock !== null) {
-        const sold = await getSold(services, guildId, item.name);
-        lines.push(`Stock left — **${Math.max(0, item.stock - sold)}**.`);
+      if (outcome.stockLeft !== null) {
+        lines.push(`Stock left — **${outcome.stockLeft}**.`);
       }
       if (item.roleId) {
         const guild = interaction.guild;
@@ -390,15 +431,10 @@ export const shopCommand: CommandDefinition = {
     }
 
     if (subcommand === "equip") {
-      const guild = interaction.guild;
-      if (!guild) {
-        await interaction.editReply(
-          ephemeralCard(
-            makeErrorCard("Server Only", "Role items only work in a server."),
-          ),
-        );
-        return;
-      }
+      const guild = requireGuild(
+        interaction,
+        "Role items only work in a server.",
+      );
       const name = interaction.options.getString("item", true);
       const item = findShopItem(items, name);
       if (!item) {
@@ -420,9 +456,13 @@ export const shopCommand: CommandDefinition = {
         );
         return;
       }
-      const inventory = await listInventory(services, guildId, userId);
-      const owned = inventory.find((entry) => entry.key === item.key);
-      if (!owned || owned.count <= 0) {
+      const ownedCount = await getInventoryCount(
+        services,
+        guildId,
+        userId,
+        item.name,
+      );
+      if (ownedCount <= 0) {
         await interaction.editReply(
           ephemeralCard(
             makeErrorCard(

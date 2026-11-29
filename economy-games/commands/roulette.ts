@@ -1,10 +1,13 @@
-import type { CommandDefinition } from "@lumi/module-kit";
+import {
+  type CommandDefinition,
+  requireGuildId,
+} from "@lumi/module-kit";
 import { ephemeralCard, makeErrorCard } from "@lumi/ui";
 import { MessageFlags, SlashCommandBuilder } from "discord.js";
 import {
+  ModuleName,
   getConfig,
   parseRouletteChoice,
-  requireGuildId,
   resolveRoulette,
   spinRoulette,
   validateBet,
@@ -31,8 +34,15 @@ export const rouletteCommand: CommandDefinition = {
     ),
   guildOnly: true,
   async execute(interaction, services) {
-    const guildId = await requireGuildId(interaction, services);
-    if (!guildId) return;
+    const guildId = requireGuildId(interaction);
+    if (!services.modules.isEnabled(guildId, ModuleName)) {
+      await interaction.reply(
+        ephemeralCard(
+          makeErrorCard("Module Disabled", "Economy Games is disabled here."),
+        ),
+      );
+      return;
+    }
 
     await interaction.deferReply({ flags: MessageFlags.Ephemeral });
 

@@ -86,7 +86,11 @@ const moduleDefinition: ModuleDefinition = defineModule({
       userId: string,
     ) {
       const [records, economy] = await Promise.all([
-        services.helpers.moduleData.deleteForUser(ModuleName, userId),
+        services.helpers.moduleData.deleteForGuildUser(
+          guildId,
+          ModuleName,
+          userId,
+        ),
         services.helpers.economy.deleteUserData(guildId, userId),
       ]);
       return {

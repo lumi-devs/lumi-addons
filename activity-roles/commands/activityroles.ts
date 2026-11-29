@@ -1,6 +1,7 @@
-import type {
-  CommandDefinition,
-  ModuleServices,
+import {
+  type CommandDefinition,
+  type ModuleServices,
+  requireGuild,
 } from "@lumi/module-kit";
 import {
   ephemeralCard,
@@ -324,15 +325,7 @@ export const activityRolesCommand: CommandDefinition = {
   requiredPermit: "mod.*",
   guildOnly: true,
   async execute(interaction, services) {
-    const guild = interaction.guild;
-    if (!guild) {
-      await interaction.reply(
-        ephemeralCard(
-          makeErrorCard("Server Only", "Activity Roles runs per server."),
-        ),
-      );
-      return;
-    }
+    const guild = requireGuild(interaction, "Activity Roles runs per server.");
     if (!services.modules.isEnabled(guild.id, ModuleName)) {
       await interaction.reply(
         ephemeralCard(

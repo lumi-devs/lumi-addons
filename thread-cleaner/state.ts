@@ -11,6 +11,10 @@ export const ThreadStateSchema = z.object({
 
 export type ThreadState = z.infer<typeof ThreadStateSchema>;
 
+export function threadLockKey(guildId: string, threadId: string): string {
+  return `${ModuleName}:thread:${guildId}:${threadId}`;
+}
+
 export async function readThreadState(
   services: ModuleServices,
   guildId: string,

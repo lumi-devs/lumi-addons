@@ -7,7 +7,7 @@ import {
 } from "@lumi/ui";
 import type { Message, ModalSubmitInteraction } from "discord.js";
 import { setConfessButton } from "../../cards.js";
-import { readConfig } from "../../config.js";
+import { getConfig } from "../../config.js";
 import {
   authorHashFor,
   claimCooldown,
@@ -33,7 +33,7 @@ import {
   deferEphemeral,
   isImageUpload,
   replyEphemeral,
-  requireGuild,
+  requireEnabledGuild,
   sendModeratorAudit,
 } from "../helpers.js";
 
@@ -43,10 +43,10 @@ export async function handleConfessSubmit(
 ): Promise<void> {
   await deferEphemeral(interaction);
 
-  const guildId = await requireGuild(interaction, services);
+  const guildId = await requireEnabledGuild(interaction, services);
   if (!guildId) return;
 
-  const config = await readConfig(services, guildId);
+  const config = await getConfig(services, guildId);
   if (!config.confessionChannelId) {
     await replyEphemeral(
       interaction,

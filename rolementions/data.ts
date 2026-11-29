@@ -1,12 +1,12 @@
 import type { ModuleServices } from "@lumi/module-kit";
-import { withKeyLock } from "@lumi/module-kit";
 import { z } from "zod";
 import { ModuleName } from "./config.js";
 
 export const MentionsPrefix = "mentions:";
 export const BlockKey = "block";
-export const MentionsRetentionMs = 48 * 60 * 60 * 1000;
 const BlockSafetyTtlMs = 7 * 24 * 60 * 60 * 1000;
+const BlockCacheTtlMs = 60_000;
+const BlockNegativeTtlMs = 15_000;
 
 const DayPattern = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -23,35 +23,17 @@ export async function recordRoleMentions(
   guildId: string,
   roleIds: readonly string[],
 ): Promise<void> {
-  const day = utcDayKey();
-  const key = mentionsKey(day);
+  const key = mentionsKey(utcDayKey());
   const moduleName = services.moduleName ?? ModuleName;
 
   await Promise.all(
     [...new Set(roleIds)].map((roleId) =>
-      withKeyLock(
-        services,
-        `${ModuleName}:lock:mentions:${guildId}:${roleId}:${day}`,
-        async () => {
-          const stored = await services.helpers.moduleData.get<number>(
-            guildId,
-            moduleName,
-            roleId,
-            key,
-          );
-          const current =
-            typeof stored === "number" && Number.isFinite(stored)
-              ? Math.max(0, Math.trunc(stored))
-              : 0;
-          await services.helpers.moduleData.set(
-            guildId,
-            moduleName,
-            roleId,
-            key,
-            current + 1,
-            { ttlMs: MentionsRetentionMs },
-          );
-        },
+      services.helpers.moduleData.incr(
+        guildId,
+        moduleName,
+        roleId,
+        key,
+        1,
       ),
     ),
   );
@@ -123,18 +105,45 @@ function parseBlock(value: unknown): BlockRecord | null {
   return parsed.success ? parsed.data : null;
 }
 
+function blockCacheKey(guildId: string, roleId: string): string {
+  return `${ModuleName}:block:${guildId}:${roleId}`;
+}
+
+async function invalidateBlockCache(
+  services: ModuleServices,
+  guildId: string,
+  roleId: string,
+): Promise<void> {
+  await services.cache
+    ?.delete(blockCacheKey(guildId, roleId))
+    .catch(() => undefined);
+}
+
 export async function getBlock(
   services: ModuleServices,
   guildId: string,
   roleId: string,
 ): Promise<BlockRecord | null> {
-  const value = await services.helpers.moduleData.get<unknown>(
-    guildId,
-    services.moduleName ?? ModuleName,
-    roleId,
-    BlockKey,
-  );
-  return parseBlock(value);
+  const load = async (): Promise<BlockRecord | null> => {
+    const value = await services.helpers.moduleData.get<unknown>(
+      guildId,
+      services.moduleName ?? ModuleName,
+      roleId,
+      BlockKey,
+    );
+    return parseBlock(value);
+  };
+
+  if (services.cache) {
+    return (await services.cache.getOrLoad(
+      blockCacheKey(guildId, roleId),
+      BlockCacheTtlMs,
+      load,
+      { negativeTtlMs: BlockNegativeTtlMs },
+    )) as BlockRecord | null;
+  }
+
+  return load();
 }
 
 export async function listBlocks(
@@ -172,6 +181,7 @@ export async function setBlock(
         Math.max(0, block.expiresAt - Date.now()) + BlockSafetyTtlMs,
     },
   );
+  await invalidateBlockCache(services, guildId, block.roleId);
 }
 
 export async function deleteBlock(
@@ -179,10 +189,12 @@ export async function deleteBlock(
   guildId: string,
   roleId: string,
 ): Promise<number> {
-  return services.helpers.moduleData.delete(
+  const deleted = await services.helpers.moduleData.delete(
     guildId,
     services.moduleName ?? ModuleName,
     roleId,
     BlockKey,
   );
+  await invalidateBlockCache(services, guildId, roleId);
+  return deleted;
 }

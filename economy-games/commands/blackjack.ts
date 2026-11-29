@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
-import type {
-  CommandDefinition,
-  ModuleServices,
+import {
+  type CommandDefinition,
+  type ModuleServices,
+  requireGuildId,
 } from "@lumi/module-kit";
 import { ephemeralCard, makeErrorCard, makeInfoCard } from "@lumi/ui";
 import {
@@ -24,7 +25,6 @@ import {
   handValue,
   isBlackjack,
   isBust,
-  requireGuildId,
   saveBlackjack,
   settleBlackjack,
   shuffleDeck,
@@ -62,8 +62,15 @@ export const blackjackCommand: CommandDefinition = {
     ),
   guildOnly: true,
   async execute(interaction, services) {
-    const guildId = await requireGuildId(interaction, services);
-    if (!guildId) return;
+    const guildId = requireGuildId(interaction);
+    if (!services.modules.isEnabled(guildId, ModuleName)) {
+      await interaction.reply(
+        ephemeralCard(
+          makeErrorCard("Module Disabled", "Economy Games is disabled here."),
+        ),
+      );
+      return;
+    }
 
     await interaction.deferReply({ flags: MessageFlags.Ephemeral });
 

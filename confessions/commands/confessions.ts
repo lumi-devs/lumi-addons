@@ -1,4 +1,8 @@
-import type { CommandDefinition, ModuleServices } from "@lumi/module-kit";
+import {
+  requireGuildId,
+  type CommandDefinition,
+  type ModuleServices,
+} from "@lumi/module-kit";
 import {
   cardCreateOptions,
   ephemeralCard,
@@ -9,7 +13,7 @@ import {
   makeWarningCard,
 } from "@lumi/ui";
 import { PermissionFlagsBits, SlashCommandBuilder } from "discord.js";
-import { ModuleName, readConfig, type Config } from "../config.js";
+import { getConfig, ModuleName, type Config } from "../config.js";
 import { setConfessButton } from "../cards.js";
 import {
   banAuthor,
@@ -32,15 +36,10 @@ async function readContext(
   interaction: CommandInteraction,
   services: ModuleServices,
 ): Promise<ModerationContext | null> {
-  const guildId = interaction.guildId;
-  if (!guildId) {
-    await interaction.reply(
-      ephemeralCard(
-        makeErrorCard("Server Only", "This command can only be used in a server."),
-      ),
-    );
-    return null;
-  }
+  const guildId = requireGuildId(
+    interaction,
+    "This command can only be used in a server.",
+  );
   if (!services.modules.isEnabled(guildId, ModuleName)) {
     await interaction.reply(
       ephemeralCard(
@@ -52,7 +51,7 @@ async function readContext(
     );
     return null;
   }
-  return { guildId, config: await readConfig(services, guildId) };
+  return { guildId, config: await getConfig(services, guildId) };
 }
 
 async function requireManageMessages(
@@ -322,35 +321,6 @@ export const confessionsCommand: CommandDefinition = {
           makeSuccessCard(
             "Author Banned",
             `The anonymous author of **Confession #${number}** can no longer submit confessions or replies.`,
-          ),
-        ),
-      );
-      return;
-    }
-
-    if (subcommand === "unban") {
-      const removed = await unbanAuthor(
-        services,
-        guildId,
-        record.meta.authorHash,
-      );
-      if (removed === 0) {
-        await interaction.reply(
-          ephemeralCard(
-            makeErrorCard(
-              "Not Banned",
-              `The author of **Confession #${number}** is not banned.`,
-            ),
-          ),
-        );
-        return;
-      }
-      await logModeration(services, config, number, "author unbanned");
-      await interaction.reply(
-        ephemeralCard(
-          makeSuccessCard(
-            "Author Unbanned",
-            `The author of **Confession #${number}** can participate again.`,
           ),
         ),
       );

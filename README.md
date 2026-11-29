@@ -57,6 +57,8 @@ nix develop --command bun run create <addon-name> --category <Category>
 ```
 Or create a top-level directory named after the module, add `manifest.json` and `index.ts`, and follow [AGENTS.md](./AGENTS.md). The module name MUST match the directory name. Addons are flat: no nested modules, no cross-addon imports.
 
+Addons use `@lumi/module-kit` helpers directly (`readTypedConfig`, `hasPermitAccess`, `canManageRole`, `requireGuild`, `requireGuildId`, `safeFetchImage`, `withKeyLock`, `tryKeyLock`), store durable state in `services.helpers.moduleData` (`incr`, `take`, `list`, `deleteForGuildUser`, etc.) with isolated `services.cache` (`NamespacedCache` L1+L2 + negative caching), and avoid backward-compatibility shims or local helper wrappers.
+
 ## License
 
 AGPL-3.0-only.

@@ -1,5 +1,9 @@
-import type { CommandDefinition, ModuleServices } from "@lumi/module-kit";
-import { withKeyLock } from "@lumi/module-kit";
+import {
+  type CommandDefinition,
+  type ModuleServices,
+  requireGuildId,
+  withKeyLock,
+} from "@lumi/module-kit";
 import {
   ephemeralCard,
   makeErrorCard,
@@ -22,6 +26,7 @@ import {
   PresenceStates,
   saveEntries,
   saveState,
+  StateKey,
   type StatusEntry,
 } from "../data.js";
 import {
@@ -197,20 +202,26 @@ async function handleInterval(
     await interaction.reply(
       errorCard(
         "Invalid Duration",
-        "Use a duration between 30 seconds and 24 hours, e.g. `30s`, `5m`, or `1h`.",
+        `Use a duration between ${formatDurationSeconds(MinIntervalSeconds)} and ${formatDurationSeconds(MaxIntervalSeconds)}, e.g. \`1m\`, \`5m\`, or \`1h\`.`,
       ),
     );
     return;
   }
 
-  const state = await getState(services, guildId);
-  const now = Date.now();
-  await saveState(services, guildId, {
-    ...state,
-    intervalSeconds: seconds,
-    nextAt: now + seconds * 1_000,
-    activatedAt: state.enabled ? now : state.activatedAt,
-  });
+  await withKeyLock(
+    services,
+    `${ModuleName}:${StateKey}:${guildId}`,
+    async () => {
+      const state = await getState(services, guildId);
+      const now = Date.now();
+      await saveState(services, guildId, {
+        ...state,
+        intervalSeconds: seconds,
+        nextAt: now + seconds * 1_000,
+        activatedAt: state.enabled ? now : state.activatedAt,
+      });
+    },
+  );
 
   await interaction.reply(
     ephemeralCard(
@@ -227,15 +238,22 @@ async function handleToggle(
   services: ModuleServices,
   guildId: string,
 ): Promise<void> {
-  const state = await getState(services, guildId);
-  const enabled = !state.enabled;
-  const now = Date.now();
-  await saveState(services, guildId, {
-    ...state,
-    enabled,
-    activatedAt: enabled ? now : state.activatedAt,
-    nextAt: enabled ? now : state.nextAt,
-  });
+  const enabled = await withKeyLock(
+    services,
+    `${ModuleName}:${StateKey}:${guildId}`,
+    async () => {
+      const state = await getState(services, guildId);
+      const nextEnabled = !state.enabled;
+      const now = Date.now();
+      await saveState(services, guildId, {
+        ...state,
+        enabled: nextEnabled,
+        activatedAt: nextEnabled ? now : state.activatedAt,
+        nextAt: nextEnabled ? now : state.nextAt,
+      });
+      return nextEnabled;
+    },
+  );
 
   await interaction.reply(
     ephemeralCard(
@@ -254,11 +272,29 @@ async function handlePreview(
   services: ModuleServices,
   guildId: string,
 ): Promise<void> {
-  const [entries, state] = await Promise.all([
-    getEntries(services, guildId),
-    getState(services, guildId),
-  ]);
-  if (entries.length === 0) {
+  const outcome = await withKeyLock(
+    services,
+    `${ModuleName}:${StateKey}:${guildId}`,
+    async () => {
+      const [entries, state] = await Promise.all([
+        getEntries(services, guildId),
+        getState(services, guildId),
+      ]);
+      if (entries.length === 0) {
+        return { kind: "empty" as const };
+      }
+
+      const now = Date.now();
+      const base = state.enabled ? { ...state, activatedAt: now } : state;
+      const applied = await applyNext(services, guildId, base, entries, now);
+      if (!applied) {
+        return { kind: "failed" as const };
+      }
+      return { kind: "applied" as const, applied, state };
+    },
+  );
+
+  if (outcome.kind === "empty") {
     await interaction.reply(
       errorCard(
         "Nothing to Preview",
@@ -267,17 +303,14 @@ async function handlePreview(
     );
     return;
   }
-
-  const now = Date.now();
-  const base = state.enabled ? { ...state, activatedAt: now } : state;
-  const applied = await applyNext(services, guildId, base, entries, now);
-  if (!applied) {
+  if (outcome.kind === "failed") {
     await interaction.reply(
       errorCard("Nothing to Preview", "The next status could not be applied."),
     );
     return;
   }
 
+  const { applied, state } = outcome;
   const body = [
     `**#${applied.id}** · ${applied.type} · ${applied.presence}`,
     applied.text,
@@ -350,7 +383,9 @@ export const statusCommand: CommandDefinition = {
         .addStringOption((option) =>
           option
             .setName("duration")
-            .setDescription("Between 30s and 24h, e.g. 30s, 5m, 1h")
+            .setDescription(
+              "Between 1m and 24h (1-minute cron resolution), e.g. 1m, 5m, 1h",
+            )
             .setRequired(true),
         ),
     )
@@ -367,8 +402,7 @@ export const statusCommand: CommandDefinition = {
   guildOnly: true,
   ownerOnly: true,
   async execute(interaction, services) {
-    const guildId = interaction.guildId;
-    if (!guildId) return;
+    const guildId = requireGuildId(interaction);
 
     if (!services.modules.isEnabled(guildId, ModuleName)) {
       await interaction.reply(

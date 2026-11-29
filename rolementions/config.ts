@@ -1,4 +1,4 @@
-import type { ModuleServices } from "@lumi/module-kit";
+import { readTypedConfig, type ModuleServices } from "@lumi/module-kit";
 import { z } from "zod";
 
 export const ModuleName = "rolementions";
@@ -52,28 +52,15 @@ export async function readConfig(
   services: ModuleServices,
   guildId: string,
 ): Promise<RoleMentionsConfig> {
-  let stored: unknown = null;
   try {
-    stored = await services.moduleConfig.read(
-      guildId,
-      services.moduleName ?? ModuleName,
-      ConfigKey,
-    );
+    return await readTypedConfig(services, ConfigSchema, ConfigKey, guildId);
   } catch (error) {
-    services.observability.logger.warn("role-mentions config read failed", {
-      guildId,
-      error,
-    });
+    services.observability.logger.warn(
+      "role-mentions config read failed, using defaults",
+      { guildId, error },
+    );
+    return ConfigSchema.parse({});
   }
-
-  const parsed = ConfigSchema.safeParse(stored ?? {});
-  if (parsed.success) return parsed.data;
-
-  services.observability.logger.warn(
-    "role-mentions invalid config, using defaults",
-    { guildId, issues: parsed.error.issues },
-  );
-  return ConfigSchema.parse({});
 }
 
 export async function saveConfig(
@@ -81,13 +68,19 @@ export async function saveConfig(
   guildId: string,
   config: RoleMentionsConfig,
 ): Promise<boolean> {
+  const moduleName = services.moduleName ?? ModuleName;
   try {
     await services.moduleConfig.save(
       guildId,
-      services.moduleName ?? ModuleName,
+      moduleName,
       ConfigKey,
       config,
     );
+    await services.cache
+      ?.delete(
+        `module-config:${services.moduleName ?? "default"}:${guildId}:${ConfigKey}`,
+      )
+      .catch(() => undefined);
     return true;
   } catch (error) {
     services.observability.logger.warn("role-mentions config save failed", {

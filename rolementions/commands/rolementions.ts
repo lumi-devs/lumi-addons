@@ -1,6 +1,9 @@
-import type {
-  CommandDefinition,
-  ModuleServices,
+import {
+  hasPermitAccess,
+  requireGuild,
+  requireGuildId,
+  type CommandDefinition,
+  type ModuleServices,
 } from "@lumi/module-kit";
 import {
   ephemeralCard,
@@ -29,6 +32,8 @@ import {
   getRoleDailyCounts,
   getTodayCounts,
   listBlocks,
+  mentionsKey,
+  utcDayKey,
 } from "../data.js";
 import {
   applyBlock,
@@ -42,55 +47,13 @@ import {
   roleText,
 } from "../ui.js";
 
-async function hasPermit(
-  interaction: ChatInputCommandInteraction,
-  services: ModuleServices,
-  guild: Guild,
-  node: string,
-): Promise<boolean> {
-  const roles = interaction.member?.roles;
-  const roleIds = !roles
-    ? []
-    : Array.isArray(roles)
-      ? roles.filter((roleId) => roleId !== guild.id)
-      : Array.from(roles.cache.keys()).filter(
-          (roleId) => roleId !== guild.id,
-        );
-  const enforcePermits =
-    (await services.config.get(guild.id, "enforcePermits")) === true;
-  const result = await services.permits.explainPermit(
-    {
-      guildId: guild.id,
-      userId: interaction.user.id,
-      roleIds,
-      ...(interaction.channelId
-        ? { channelId: interaction.channelId }
-        : {}),
-      guildOwnerId: guild.ownerId,
-      permitNode: node,
-      ...(enforcePermits ? { managerBypass: false } : {}),
-    },
-    services.client,
-  );
-  return result.allowed;
-}
-
-async function hasAdminPermit(
-  interaction: ChatInputCommandInteraction,
-  services: ModuleServices,
-  guild: Guild,
-): Promise<boolean> {
-  return hasPermit(interaction, services, guild, "admin.rolementions");
-}
-
 async function requireMod(
   interaction: ChatInputCommandInteraction,
   services: ModuleServices,
-  guild: Guild,
 ): Promise<boolean> {
   if (
-    (await hasAdminPermit(interaction, services, guild)) ||
-    (await hasPermit(interaction, services, guild, "mod.rolementions"))
+    (await hasPermitAccess(services, interaction, "admin.rolementions")) ||
+    (await hasPermitAccess(services, interaction, "mod.rolementions"))
   ) {
     return true;
   }
@@ -108,9 +71,10 @@ async function requireMod(
 async function requireAdmin(
   interaction: ChatInputCommandInteraction,
   services: ModuleServices,
-  guild: Guild,
 ): Promise<boolean> {
-  if (await hasAdminPermit(interaction, services, guild)) return true;
+  if (await hasPermitAccess(services, interaction, "admin.rolementions")) {
+    return true;
+  }
   await interaction.reply(
     ephemeralCard(
       makeErrorCard(
@@ -209,7 +173,7 @@ async function resetCounters(
 ): Promise<void> {
   const counts = await getTodayCounts(services, guild.id);
   const moduleName = services.moduleName ?? ModuleName;
-  const key = `mentions:${new Date().toISOString().slice(0, 10)}`;
+  const key = mentionsKey(utcDayKey());
   await Promise.all(
     [...counts.keys()].map((roleId) =>
       services.helpers.moduleData.delete(
@@ -630,19 +594,15 @@ export const rolementionsCommand: CommandDefinition = {
     ),
   guildOnly: true,
   async execute(interaction, services) {
-    const guild = interaction.guild;
-    if (!guild) {
-      await interaction.reply(
-        ephemeralCard(
-          makeErrorCard(
-            "Server Only",
-            "This command only works inside a server.",
-          ),
-        ),
-      );
-      return;
-    }
-    if (!services.modules.isEnabled(guild.id, ModuleName)) {
+    const guild = requireGuild(
+      interaction,
+      "This command only works inside a server.",
+    );
+    const guildId = requireGuildId(
+      interaction,
+      "This command only works inside a server.",
+    );
+    if (!services.modules.isEnabled(guildId, ModuleName)) {
       await interaction.reply(
         ephemeralCard(
           makeErrorCard(
@@ -654,11 +614,11 @@ export const rolementionsCommand: CommandDefinition = {
       return;
     }
 
-    const config = await readConfig(services, guild.id);
+    const config = await readConfig(services, guildId);
     const subcommand = interaction.options.getSubcommand(true);
 
     if (subcommand === "stats" || subcommand === "top") {
-      if (!(await requireMod(interaction, services, guild))) return;
+      if (!(await requireMod(interaction, services))) return;
     }
 
     if (subcommand === "stats") {
@@ -669,7 +629,7 @@ export const rolementionsCommand: CommandDefinition = {
       await showTop(interaction, services, guild, config);
       return;
     }
-    if (!(await requireAdmin(interaction, services, guild))) return;
+    if (!(await requireAdmin(interaction, services))) return;
     if (subcommand === "list") {
       await listProtection(interaction, services, guild, config);
       return;

@@ -1,4 +1,9 @@
-import type { CommandDefinition, ModuleServices } from "@lumi/module-kit";
+import {
+  hasPermitAccess,
+  requireGuild,
+  type CommandDefinition,
+  type ModuleServices,
+} from "@lumi/module-kit";
 import { ephemeralCard, makeErrorCard } from "@lumi/ui";
 import {
   type ChatInputCommandInteraction,
@@ -8,38 +13,6 @@ import {
 import { ModuleName, getConfig, getStats } from "../data.js";
 import { panelCard, statsCard } from "../ui.js";
 
-function memberRoleIds(
-  interaction: ChatInputCommandInteraction,
-  guildId: string,
-): string[] {
-  const roles = interaction.member?.roles;
-  if (!roles) return [];
-  if (Array.isArray(roles)) {
-    return roles.filter((roleId) => roleId !== guildId);
-  }
-  return Array.from(roles.cache.keys()).filter((roleId) => roleId !== guildId);
-}
-
-async function hasPermit(
-  interaction: ChatInputCommandInteraction,
-  services: ModuleServices,
-  node: string,
-): Promise<boolean> {
-  if (!interaction.guild) return false;
-  const result = await services.permits.explainPermit(
-    {
-      guildId: interaction.guild.id,
-      userId: interaction.user.id,
-      roleIds: memberRoleIds(interaction, interaction.guild.id),
-      ...(interaction.channelId ? { channelId: interaction.channelId } : {}),
-      guildOwnerId: interaction.guild.ownerId,
-      permitNode: node,
-    },
-    services.client,
-  );
-  return result.allowed;
-}
-
 async function hasAdminAccess(
   interaction: ChatInputCommandInteraction,
   services: ModuleServices,
@@ -47,7 +20,7 @@ async function hasAdminAccess(
   if (interaction.memberPermissions?.has(PermissionFlagsBits.ManageGuild)) {
     return true;
   }
-  return hasPermit(interaction, services, "admin.promoter");
+  return hasPermitAccess(services, interaction, "admin.promoter");
 }
 
 async function hasModAccess(
@@ -55,7 +28,7 @@ async function hasModAccess(
   services: ModuleServices,
 ): Promise<boolean> {
   if (await hasAdminAccess(interaction, services)) return true;
-  return hasPermit(interaction, services, "mod.promoter");
+  return hasPermitAccess(services, interaction, "mod.promoter");
 }
 
 export const promoterCommand: CommandDefinition = {
@@ -72,15 +45,7 @@ export const promoterCommand: CommandDefinition = {
     ),
   guildOnly: true,
   async execute(interaction, services) {
-    const guild = interaction.guild;
-    if (!guild) {
-      await interaction.reply(
-        ephemeralCard(
-          makeErrorCard("Server Only", "Promoter runs per server."),
-        ),
-      );
-      return;
-    }
+    const guild = requireGuild(interaction, "Promoter runs per server.");
     if (!services.modules.isEnabled(guild.id, ModuleName)) {
       await interaction.reply(
         ephemeralCard(

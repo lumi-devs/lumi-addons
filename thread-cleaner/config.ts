@@ -1,6 +1,6 @@
-import type { ModuleServices } from "@lumi/module-kit";
+import { readTypedConfig, type ModuleServices } from "@lumi/module-kit";
 import { z } from "zod";
-import { ConfigKey, ModuleName } from "./constants.js";
+import { ConfigKey } from "./constants.js";
 
 export const ConfigSchema = z.object({
   enabledChannelIds: z.array(z.string().min(1)).default([]),
@@ -16,29 +16,13 @@ export async function getConfig(
   services: ModuleServices,
   guildId: string,
 ): Promise<Config> {
-  let stored: unknown;
   try {
-    stored = await services.moduleConfig.read(
-      guildId,
-      services.moduleName ?? ModuleName,
-      ConfigKey,
-    );
+    return await readTypedConfig(services, ConfigSchema, ConfigKey, guildId);
   } catch (error) {
-    services.observability.logger.warn("thread-cleaner config read failed", {
-      guildId,
-      error,
-    });
-    stored = undefined;
-  }
-
-  const parsed = ConfigSchema.safeParse(stored ?? {});
-  if (!parsed.success) {
     services.observability.logger.warn(
-      "thread-cleaner config invalid, using defaults",
-      { guildId, issues: parsed.error.issues },
+      "thread-cleaner config invalid or unreadable, using defaults",
+      { guildId, error },
     );
     return { ...DefaultConfig };
   }
-
-  return parsed.data;
 }

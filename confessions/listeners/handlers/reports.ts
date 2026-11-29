@@ -6,7 +6,7 @@ import {
   makeWarningCard,
 } from "@lumi/ui";
 import type { ButtonInteraction } from "discord.js";
-import { readConfig } from "../../config.js";
+import { getConfig } from "../../config.js";
 import {
   claimReport,
   confessionReportKey,
@@ -17,7 +17,11 @@ import {
   releaseReportClaim,
   replyReportKey,
 } from "../../data.js";
-import { deferEphemeral, replyEphemeral, requireGuild } from "../helpers.js";
+import {
+  deferEphemeral,
+  replyEphemeral,
+  requireEnabledGuild,
+} from "../helpers.js";
 
 async function submitReport(
   interaction: ButtonInteraction,
@@ -104,10 +108,10 @@ export async function handleReportButton(
   services: ModuleServices,
   number: number,
 ): Promise<void> {
-  const guildId = await requireGuild(interaction, services);
+  const guildId = await requireEnabledGuild(interaction, services);
   if (!guildId) return;
 
-  const config = await readConfig(services, guildId);
+  const config = await getConfig(services, guildId);
   if (!config.reportChannelId) {
     await replyEphemeral(
       interaction,
@@ -155,10 +159,10 @@ export async function handleReportReply(
   number: number,
   path: string,
 ): Promise<void> {
-  const guildId = await requireGuild(interaction, services);
+  const guildId = await requireEnabledGuild(interaction, services);
   if (!guildId) return;
 
-  const config = await readConfig(services, guildId);
+  const config = await getConfig(services, guildId);
   if (!config.reportChannelId) {
     await replyEphemeral(
       interaction,

@@ -1,4 +1,4 @@
-import type { ModuleServices } from "@lumi/module-kit";
+import { type ModuleServices, readTypedConfig } from "@lumi/module-kit";
 import { z } from "zod";
 
 export const ModuleName = "booster-roles";
@@ -25,26 +25,13 @@ export async function getConfig(
   services: ModuleServices,
   guildId: string,
 ): Promise<Config> {
-  let stored: unknown = null;
   try {
-    stored = await services.moduleConfig.read(
-      guildId,
-      moduleNameOf(services),
-      ConfigKey,
-    );
+    return await readTypedConfig(services, ConfigSchema, ConfigKey, guildId);
   } catch (error) {
-    services.observability.logger.warn("booster role config read failed", {
-      guildId,
-      error,
-    });
+    services.observability.logger.warn(
+      "invalid or unreadable booster role config, using defaults",
+      { guildId, error },
+    );
+    return ConfigSchema.parse({});
   }
-
-  const parsed = ConfigSchema.safeParse(stored ?? {});
-  if (parsed.success) return parsed.data;
-
-  services.observability.logger.warn(
-    "invalid booster role config, using defaults",
-    { guildId, issues: parsed.error.issues },
-  );
-  return ConfigSchema.parse({});
 }

@@ -1,6 +1,7 @@
-import type {
-  CommandDefinition,
-  ModuleServices,
+import {
+  type CommandDefinition,
+  type ModuleServices,
+  requireGuildId,
 } from "@lumi/module-kit";
 import {
   ephemeralCard,
@@ -15,10 +16,10 @@ import {
 import type { GrindKind } from "../data.js";
 import {
   Grinds,
+  ModuleName,
   claimCooldown,
   cooldownMinutesFor,
   getConfig,
-  requireGuildId,
   rollGrind,
 } from "../data.js";
 import { grindResultCard } from "../ui.js";
@@ -30,8 +31,15 @@ async function runGrind(
   name: string,
   description: string,
 ): Promise<void> {
-  const guildId = await requireGuildId(interaction, services);
-  if (!guildId) return;
+  const guildId = requireGuildId(interaction);
+  if (!services.modules.isEnabled(guildId, ModuleName)) {
+    await interaction.reply(
+      ephemeralCard(
+        makeErrorCard("Module Disabled", "Economy Games is disabled here."),
+      ),
+    );
+    return;
+  }
 
   await interaction.deferReply({ flags: MessageFlags.Ephemeral });
 

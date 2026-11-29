@@ -1,4 +1,5 @@
 import {
+  canManageRole,
   defineModule,
   type ListenerDefinition,
   type ModuleServices,
@@ -7,7 +8,6 @@ import {
 import { ephemeralCard, makeErrorCard, type CardReply } from "@lumi/ui";
 import {
   MessageFlags,
-  PermissionFlagsBits,
   type GuildMember,
   type Interaction,
   type PartialGuildMember,
@@ -218,14 +218,10 @@ const promoterModule = defineModule({
               .fetch(config.promoterRoleId)
               .catch(() => null),
           ]);
-          const me = guild.members.me;
           const canRemove =
             member !== null &&
             role !== null &&
-            me !== null &&
-            !role.managed &&
-            me.permissions.has(PermissionFlagsBits.ManageRoles) &&
-            me.roles.highest.position > role.position &&
+            canManageRole(guild, role).ok &&
             member.roles.cache.has(role.id);
           if (canRemove) {
             const removed = await member.roles

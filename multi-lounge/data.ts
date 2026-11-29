@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import type { ModuleServices } from "@lumi/module-kit";
+import { type ModuleServices, readTypedConfig } from "@lumi/module-kit";
 import { z } from "zod";
 
 export const ModuleName = "multi-lounge";
@@ -58,34 +58,24 @@ export async function getConfig(
   services: ModuleServices,
   guildId: string,
 ): Promise<Config | null> {
-  let stored: unknown = null;
   try {
-    stored = await services.moduleConfig.read(
-      guildId,
-      services.moduleName ?? ModuleName,
+    const parsed = await readTypedConfig(
+      services,
+      ConfigSchema,
       ConfigKey,
-    );
-  } catch (error) {
-    services.observability.logger.warn("multi-lounge config read failed", {
       guildId,
-      error,
-    });
-    return null;
-  }
-
-  const parsed = ConfigSchema.safeParse(stored ?? {});
-  if (!parsed.success) {
+    );
+    return {
+      ...parsed,
+      baseChannelIds: [...new Set(parsed.baseChannelIds)],
+    };
+  } catch (error) {
     services.observability.logger.warn(
-      "multi-lounge config invalid, skipping",
-      { guildId, issues: parsed.error.issues },
+      "multi-lounge config read/validation failed",
+      { guildId, error },
     );
     return null;
   }
-
-  return {
-    ...parsed.data,
-    baseChannelIds: [...new Set(parsed.data.baseChannelIds)],
-  };
 }
 
 function groupKey(baseId: string): string {
@@ -124,20 +114,6 @@ function baseIdFromEntry(value: unknown, key: string): string {
     if (typeof stored === "string" && stored.length > 0) return stored;
   }
   return key.startsWith(GroupPrefix) ? key.slice(GroupPrefix.length) : key;
-}
-
-export async function readGroup(
-  services: ModuleServices,
-  guildId: string,
-  baseId: string,
-): Promise<ManagedGroup> {
-  const stored = await services.helpers.moduleData.get<unknown>(
-    guildId,
-    ModuleName,
-    Scope,
-    groupKey(baseId),
-  );
-  return toGroup(baseId, stored);
 }
 
 export async function writeGroup(
@@ -198,7 +174,7 @@ function normalizeStats(value: unknown): LoungeStats {
   };
 }
 
-async function writeStats(
+export async function writeStats(
   services: ModuleServices,
   guildId: string,
   stats: LoungeStats,
@@ -223,36 +199,6 @@ export async function readStats(
     StatsKey,
   );
   return normalizeStats(stored);
-}
-
-export async function recordCreation(
-  services: ModuleServices,
-  guildId: string,
-): Promise<void> {
-  const stats = await readStats(services, guildId);
-  stats.creations += 1;
-  await writeStats(services, guildId, stats);
-}
-
-export async function recordDeletion(
-  services: ModuleServices,
-  guildId: string,
-): Promise<void> {
-  const stats = await readStats(services, guildId);
-  stats.deletions += 1;
-  await writeStats(services, guildId, stats);
-}
-
-export async function recordPeak(
-  services: ModuleServices,
-  guildId: string,
-  concurrentUsers: number,
-): Promise<void> {
-  const stats = await readStats(services, guildId);
-  if (concurrentUsers > stats.peakUsers) {
-    stats.peakUsers = concurrentUsers;
-    await writeStats(services, guildId, stats);
-  }
 }
 
 function cooldownKey(guildId: string, baseId: string): string {

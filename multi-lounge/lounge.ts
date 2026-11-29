@@ -1,4 +1,4 @@
-import { withKeyLock, type ModuleServices } from "@lumi/module-kit";
+import { type ModuleServices, withKeyLock } from "@lumi/module-kit";
 import {
   ChannelType,
   DiscordAPIError,
@@ -14,17 +14,16 @@ import {
   type Config,
   type ExtraLounge,
   getConfig,
+  type LoungeStats,
   listGroups,
   loungeName,
   type ManagedGroup,
   nextFreeNumber,
-  readGroup,
-  recordCreation,
-  recordDeletion,
-  recordPeak,
+  readStats,
   releaseCreationCooldown,
   removeGroup,
   writeGroup,
+  writeStats,
 } from "./data.js";
 
 export interface ExtraOccupancy {
@@ -77,6 +76,46 @@ function overwriteSnapshots(base: VoiceChannel): OverwriteData[] {
   }));
 }
 
+async function loadGroupsByBase(
+  services: ModuleServices,
+  guildId: string,
+): Promise<Map<string, ManagedGroup>> {
+  const groups = await listGroups(services, guildId);
+  return new Map(groups.map((group) => [group.baseId, group]));
+}
+
+async function saveGroupExtras(
+  services: ModuleServices,
+  guildId: string,
+  groupsByBase: Map<string, ManagedGroup>,
+  baseId: string,
+  extras: ExtraLounge[],
+): Promise<void> {
+  if (extras.length === 0) {
+    await removeGroup(services, guildId, baseId);
+    groupsByBase.delete(baseId);
+    return;
+  }
+  const group: ManagedGroup = { baseId, extras };
+  await writeGroup(services, guildId, group);
+  groupsByBase.set(baseId, group);
+}
+
+async function flushStatsIfChanged(
+  services: ModuleServices,
+  guildId: string,
+  initial: LoungeStats,
+  current: LoungeStats,
+): Promise<void> {
+  if (
+    current.creations !== initial.creations ||
+    current.deletions !== initial.deletions ||
+    current.peakUsers !== initial.peakUsers
+  ) {
+    await writeStats(services, guildId, current);
+  }
+}
+
 async function createLounge(
   guild: Guild,
   base: VoiceChannel,
@@ -92,9 +131,7 @@ async function createLounge(
       bitrate: base.bitrate,
       userLimit: base.userLimit,
       ...(base.rtcRegion ? { rtcRegion: base.rtcRegion } : {}),
-      ...(overwrites.length > 0
-        ? { permissionOverwrites: overwrites }
-        : {}),
+      ...(overwrites.length > 0 ? { permissionOverwrites: overwrites } : {}),
       reason: "Multi Lounge: auto-scaled lounge",
     })
     .catch(() => null);
@@ -106,7 +143,9 @@ async function deleteEmptyExtra(
   services: ModuleServices,
   guild: Guild,
   baseId: string,
+  groupsByBase: Map<string, ManagedGroup>,
   extras: ExtraLounge[],
+  stats: LoungeStats,
   channelId: string,
 ): Promise<ExtraLounge[]> {
   const channel = await resolveVoiceChannel(guild, channelId);
@@ -118,52 +157,37 @@ async function deleteEmptyExtra(
       .catch(() => false);
     if (!deleted) return extras;
   } else {
-    services.observability.logger.debug("multi-lounge extra already deleted externally", {
-      guildId: guild.id,
-      channelId,
-    });
+    services.observability.logger.debug(
+      "multi-lounge extra already deleted externally",
+      {
+        guildId: guild.id,
+        channelId,
+      },
+    );
   }
 
   const remaining = extras.filter((extra) => extra.channelId !== channelId);
-  await writeGroup(services, guild.id, { baseId, extras: remaining });
-  await recordDeletion(services, guild.id);
+  await saveGroupExtras(services, guild.id, groupsByBase, baseId, remaining);
+  stats.deletions += 1;
   return remaining;
-}
-
-async function renumberExtras(
-  services: ModuleServices,
-  guildId: string,
-  baseId: string,
-  extras: ExtraLounge[],
-): Promise<ExtraLounge[]> {
-  const renumbered = extras.map((extra, index) => ({
-    ...extra,
-    number: index + 1,
-  }));
-  const changed = renumbered.some((r, i) => {
-    const original = extras[i];
-    return original !== undefined && r.number !== original.number;
-  });
-  if (changed) {
-    await writeGroup(services, guildId, { baseId, extras: renumbered });
-  }
-  return renumbered;
 }
 
 async function pruneExtras(
   services: ModuleServices,
   guild: Guild,
   group: ManagedGroup,
+  groupsByBase: Map<string, ManagedGroup>,
+  stats: LoungeStats,
   removeEmpty: boolean,
 ): Promise<ExtraLounge[]> {
-  let extras: ExtraLounge[] = [];
+  const extras: ExtraLounge[] = [];
   let changed = false;
 
   for (const extra of group.extras) {
     const channel = await resolveVoiceChannel(guild, extra.channelId);
     if (!channel) {
       changed = true;
-      await recordDeletion(services, guild.id);
+      stats.deletions += 1;
       continue;
     }
     if (removeEmpty && channel.members.size === 0) {
@@ -173,24 +197,30 @@ async function pruneExtras(
         .catch(() => false);
       if (deleted) {
         changed = true;
-        await recordDeletion(services, guild.id);
+        stats.deletions += 1;
         continue;
       }
     }
-    extras = [...extras, extra];
+    extras.push(extra);
   }
 
   if (changed) {
-    extras = await renumberExtras(services, guild.id, group.baseId, extras);
+    await saveGroupExtras(
+      services,
+      guild.id,
+      groupsByBase,
+      group.baseId,
+      extras,
+    );
   }
   return extras;
 }
-
 
 async function deleteAllExtras(
   services: ModuleServices,
   guild: Guild,
   extras: readonly ExtraLounge[],
+  stats: LoungeStats,
 ): Promise<ExtraLounge[]> {
   const failed: ExtraLounge[] = [];
   for (const extra of extras) {
@@ -215,18 +245,29 @@ async function deleteAllExtras(
         continue;
       }
     }
-    await recordDeletion(services, guild.id);
+    stats.deletions += 1;
   }
   return failed;
 }
 
-async function findBaseForExtra(
+async function cleanupMissingBase(
   services: ModuleServices,
-  guildId: string,
+  guild: Guild,
+  baseId: string,
+  groupsByBase: Map<string, ManagedGroup>,
+  stats: LoungeStats,
+): Promise<void> {
+  const group = groupsByBase.get(baseId);
+  if (!group) return;
+  const failed = await deleteAllExtras(services, guild, group.extras, stats);
+  await saveGroupExtras(services, guild.id, groupsByBase, baseId, failed);
+}
+
+function findBaseForExtra(
+  groupsByBase: ReadonlyMap<string, ManagedGroup>,
   channelId: string,
-): Promise<string | null> {
-  const groups = await listGroups(services, guildId);
-  for (const group of groups) {
+): string | null {
+  for (const group of groupsByBase.values()) {
     if (group.extras.some((extra) => extra.channelId === channelId)) {
       return group.baseId;
     }
@@ -248,39 +289,48 @@ async function groupSlotCounts(
 }
 
 async function updatePeak(
-  services: ModuleServices,
   guild: Guild,
   config: Config,
+  groupsByBase: ReadonlyMap<string, ManagedGroup>,
+  stats: LoungeStats,
 ): Promise<void> {
   let total = 0;
   for (const baseId of config.baseChannelIds) {
     const base = await resolveVoiceChannel(guild, baseId);
     if (!base) continue;
     total += base.members.size;
-    const group = await readGroup(services, guild.id, baseId);
+    const group = groupsByBase.get(baseId);
+    if (!group) continue;
     for (const extra of group.extras) {
       const channel = await resolveVoiceChannel(guild, extra.channelId);
       total += channel?.members.size ?? 0;
     }
   }
-  await recordPeak(services, guild.id, total);
+  if (total > stats.peakUsers) {
+    stats.peakUsers = total;
+  }
 }
 
 async function handleDeparture(
   services: ModuleServices,
   guild: Guild,
   config: Config,
+  groupsByBase: Map<string, ManagedGroup>,
+  stats: LoungeStats,
   channelId: string,
 ): Promise<void> {
   if (config.baseChannelIds.includes(channelId)) return;
-  const baseId = await findBaseForExtra(services, guild.id, channelId);
+  const baseId = findBaseForExtra(groupsByBase, channelId);
   if (!baseId || !config.baseChannelIds.includes(baseId)) return;
-  const group = await readGroup(services, guild.id, baseId);
+  const group = groupsByBase.get(baseId);
+  if (!group) return;
   await deleteEmptyExtra(
     services,
     guild,
     baseId,
+    groupsByBase,
     group.extras,
+    stats,
     channelId,
   );
 }
@@ -289,28 +339,31 @@ async function handleArrival(
   services: ModuleServices,
   guild: Guild,
   config: Config,
+  groupsByBase: Map<string, ManagedGroup>,
+  stats: LoungeStats,
   channelId: string,
   member: GuildMember | null,
 ): Promise<void> {
   const baseId = config.baseChannelIds.includes(channelId)
     ? channelId
-    : await findBaseForExtra(services, guild.id, channelId);
+    : findBaseForExtra(groupsByBase, channelId);
   if (!baseId || !config.baseChannelIds.includes(baseId)) return;
 
   const base = await resolveVoiceChannel(guild, baseId);
   if (!base) {
-    const group = await readGroup(services, guild.id, baseId);
-    const failed = await deleteAllExtras(services, guild, group.extras);
-    if (failed.length === 0) {
-      await removeGroup(services, guild.id, baseId);
-    } else {
-      await writeGroup(services, guild.id, { baseId, extras: failed });
-    }
+    await cleanupMissingBase(services, guild, baseId, groupsByBase, stats);
     return;
   }
 
-  const group = await readGroup(services, guild.id, baseId);
-  const extras = await pruneExtras(services, guild, group, false);
+  const group = groupsByBase.get(baseId) ?? { baseId, extras: [] };
+  const extras = await pruneExtras(
+    services,
+    guild,
+    group,
+    groupsByBase,
+    stats,
+    false,
+  );
   if (extras.length >= config.maxExtras) return;
 
   const counts = await groupSlotCounts(guild, base, extras);
@@ -338,11 +391,13 @@ async function handleArrival(
 
   if (member && member.voice.channelId === channelId) {
     const targetChannel = await resolveVoiceChannel(guild, created.channelId);
-    if (targetChannel && targetChannel.userLimit > 0 && targetChannel.members.size >= targetChannel.userLimit) {
-      await resolveVoiceChannel(guild, created.channelId)
-        .then((channel) =>
-          channel?.delete("Multi Lounge: unseeded lounge (target full)"),
-        )
+    if (
+      targetChannel &&
+      targetChannel.userLimit > 0 &&
+      targetChannel.members.size >= targetChannel.userLimit
+    ) {
+      await targetChannel
+        .delete("Multi Lounge: unseeded lounge (target full)")
         .catch(() => undefined);
       await releaseCreationCooldown(services, guild.id, baseId);
       return;
@@ -364,21 +419,19 @@ async function handleArrival(
         return false;
       });
     if (!moved) {
-      await resolveVoiceChannel(guild, created.channelId)
-        .then((channel) =>
-          channel?.delete("Multi Lounge: unseeded lounge"),
-        )
+      await targetChannel
+        ?.delete("Multi Lounge: unseeded lounge")
         .catch(() => undefined);
       await releaseCreationCooldown(services, guild.id, baseId);
       return;
     }
   }
 
-  await writeGroup(services, guild.id, {
-    baseId,
-    extras: [...extras, created],
-  });
-  await recordCreation(services, guild.id);
+  await saveGroupExtras(services, guild.id, groupsByBase, baseId, [
+    ...extras,
+    created,
+  ]);
+  stats.creations += 1;
 }
 
 export async function handleVoiceState(
@@ -397,19 +450,36 @@ export async function handleVoiceState(
     const guild = await resolveGuild(services, guildId);
     if (!guild) return;
 
+    const [groupsByBase, initialStats] = await Promise.all([
+      loadGroupsByBase(services, guildId),
+      readStats(services, guildId),
+    ]);
+    const stats: LoungeStats = { ...initialStats };
+
     if (oldChannelId) {
-      await handleDeparture(services, guild, config, oldChannelId);
+      await handleDeparture(
+        services,
+        guild,
+        config,
+        groupsByBase,
+        stats,
+        oldChannelId,
+      );
     }
     if (newChannelId) {
       await handleArrival(
         services,
         guild,
         config,
+        groupsByBase,
+        stats,
         newChannelId,
         newState.member,
       );
-      await updatePeak(services, guild, config);
+      await updatePeak(guild, config, groupsByBase, stats);
     }
+
+    await flushStatsIfChanged(services, guildId, initialStats, stats);
   });
 }
 
@@ -424,42 +494,48 @@ export async function reconcileGuild(
     if (!guild) return 0;
 
     const configured = new Set(config.baseChannelIds);
-    const groups = await listGroups(services, guildId);
-    for (const group of groups) {
-      if (!configured.has(group.baseId)) {
-        const failed = await deleteAllExtras(services, guild, group.extras);
-        if (failed.length === 0) {
-          await removeGroup(services, guildId, group.baseId);
-        } else {
-          await writeGroup(services, guildId, {
-            baseId: group.baseId,
-            extras: failed,
-          });
-        }
+    const [groupsByBase, initialStats] = await Promise.all([
+      loadGroupsByBase(services, guildId),
+      readStats(services, guildId),
+    ]);
+    const stats: LoungeStats = { ...initialStats };
+
+    for (const baseId of [...groupsByBase.keys()]) {
+      if (!configured.has(baseId)) {
+        await cleanupMissingBase(services, guild, baseId, groupsByBase, stats);
       }
     }
-
-    if (configured.size === 0) return 0;
 
     let totalExtras = 0;
-    for (const baseId of configured) {
-      const base = await resolveVoiceChannel(guild, baseId);
-      if (!base) {
-        const group = await readGroup(services, guildId, baseId);
-        const failed = await deleteAllExtras(services, guild, group.extras);
-        if (failed.length === 0) {
-          await removeGroup(services, guildId, baseId);
-        } else {
-          await writeGroup(services, guildId, { baseId, extras: failed });
+    if (configured.size > 0) {
+      for (const baseId of configured) {
+        const base = await resolveVoiceChannel(guild, baseId);
+        if (!base) {
+          await cleanupMissingBase(
+            services,
+            guild,
+            baseId,
+            groupsByBase,
+            stats,
+          );
+          continue;
         }
-        continue;
+        const group = groupsByBase.get(baseId) ?? { baseId, extras: [] };
+        const extras = await pruneExtras(
+          services,
+          guild,
+          group,
+          groupsByBase,
+          stats,
+          true,
+        );
+        totalExtras += extras.length;
       }
-      const group = await readGroup(services, guildId, baseId);
-      const extras = await pruneExtras(services, guild, group, true);
-      totalExtras += extras.length;
+
+      await updatePeak(guild, config, groupsByBase, stats);
     }
 
-    await updatePeak(services, guild, config);
+    await flushStatsIfChanged(services, guildId, initialStats, stats);
     return totalExtras;
   });
 }
@@ -479,8 +555,7 @@ export async function collectOccupancy(
     }));
   }
 
-  const groups = await listGroups(services, guildId);
-  const byBase = new Map(groups.map((group) => [group.baseId, group]));
+  const byBase = await loadGroupsByBase(services, guildId);
 
   const result: BaseOccupancy[] = [];
   for (const baseId of baseIds) {

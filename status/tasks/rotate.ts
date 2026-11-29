@@ -1,4 +1,9 @@
-import type { ModuleServices, TaskDefinition } from "@lumi/module-kit";
+import {
+  type ModuleServices,
+  type TaskDefinition,
+  tryKeyLock,
+  withKeyLock,
+} from "@lumi/module-kit";
 import {
   type ActivitiesOptions,
   ActivityType,
@@ -6,15 +11,19 @@ import {
 } from "discord.js";
 import {
   type ActivityKind,
+  getActiveController,
   getEntries,
+  getState,
   ModuleName,
   type RotationState,
   saveState,
   StateKey,
   type StatusEntry,
-  TargetId,
 } from "../data.js";
-import { pickController, resolvePlaceholders } from "../logic.js";
+import { resolvePlaceholders } from "../logic.js";
+
+const RotateLockKey = `${ModuleName}:rotate:lock`;
+const RotateLockTtlMs = 55_000;
 
 const ActivityTypes: Record<ActivityKind, ActivityType> = {
   Playing: ActivityType.Playing,
@@ -69,7 +78,7 @@ export async function applyNext(
     ...state,
     cursor: (index + 1) % total,
     lastEntryId: entry.id,
-    nextAt: now + state.intervalSeconds * 1_000,
+    nextAt: state.enabled ? now + state.intervalSeconds * 1_000 : state.nextAt,
   });
   return entry;
 }
@@ -79,34 +88,38 @@ export const rotateTask: TaskDefinition = {
   cron: "* * * * *",
   timezone: "UTC",
   async handler(services) {
+    const release = await tryKeyLock(services, RotateLockKey, RotateLockTtlMs);
+    if (!release) return;
+
     try {
-      const rows = await services.helpers.moduleData.list<RotationState>({
-        moduleName: ModuleName,
-        targetId: TargetId,
-        key: StateKey,
-      });
-      const controller = pickController(
-        rows.filter((row) =>
-          services.modules.isEnabled(row.guildId, ModuleName),
-        ),
-      );
-      if (!controller) return;
+      const controller = await getActiveController(services);
+      if (
+        !controller ||
+        !services.modules.isEnabled(controller.guildId, ModuleName)
+      ) {
+        return;
+      }
 
       const now = Date.now();
       if (now < controller.state.nextAt) return;
 
-      const entries = await getEntries(services, controller.guildId);
-      if (entries.length === 0) return;
-
-      await applyNext(
+      await withKeyLock(
         services,
-        controller.guildId,
-        controller.state,
-        entries,
-        now,
+        `${ModuleName}:${StateKey}:${controller.guildId}`,
+        async () => {
+          const state = await getState(services, controller.guildId);
+          if (!state.enabled || now < state.nextAt) return;
+
+          const entries = await getEntries(services, controller.guildId);
+          if (entries.length === 0) return;
+
+          await applyNext(services, controller.guildId, state, entries, now);
+        },
       );
     } catch (error) {
       services.observability.logger.warn("status rotation failed", { error });
+    } finally {
+      await release().catch(() => undefined);
     }
   },
 };

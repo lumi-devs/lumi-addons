@@ -1,4 +1,10 @@
-import type { CommandDefinition } from "@lumi/module-kit";
+import { randomBytes } from "node:crypto";
+import {
+  type CommandDefinition,
+  requireGuild,
+  requireGuildId,
+  withKeyLock,
+} from "@lumi/module-kit";
 import {
   cardCreateOptions,
   ephemeralCard,
@@ -12,15 +18,14 @@ import {
   SlashCommandBuilder,
   userMention,
 } from "discord.js";
-import { randomBytes } from "node:crypto";
 import { getConfig } from "../config.js";
 import {
+  type DragRequest,
   deletePendingRequest,
   getPendingRequest,
-  type DragRequest,
   ModuleName,
-  savePendingRequest,
   SweepGraceMs,
+  savePendingRequest,
 } from "../data.js";
 import { requestCard } from "../ui.js";
 
@@ -43,17 +48,16 @@ export const dragmeCommand: CommandDefinition = {
     ),
   guildOnly: true,
   async execute(interaction, services) {
-    const guild = interaction.guild;
-    if (!guild) {
-      await interaction.reply(
-        ephemeralCard(
-          makeErrorCard("Server Only", "Drag requests only work in servers."),
-        ),
-      );
-      return;
-    }
+    const guild = requireGuild(
+      interaction,
+      "Drag requests only work in servers.",
+    );
+    const guildId = requireGuildId(
+      interaction,
+      "Drag requests only work in servers.",
+    );
 
-    if (!services.modules.isEnabled(guild.id, ModuleName)) {
+    if (!services.modules.isEnabled(guildId, ModuleName)) {
       await interaction.reply(
         ephemeralCard(
           makeErrorCard(
@@ -180,22 +184,6 @@ export const dragmeCommand: CommandDefinition = {
       return;
     }
 
-    const existing = await getPendingRequest(
-      services,
-      guild.id,
-      interaction.user.id,
-    );
-    if (existing) {
-      if (existing.expiresAt > Date.now()) {
-        await fail(
-          "Already Pending",
-          "You already have a pending drag request.",
-        );
-        return;
-      }
-      await deletePendingRequest(services, guild.id, interaction.user.id);
-    }
-
     const requestChannel = await guild.channels
       .fetch(config.requestChannelId)
       .catch(() => null);
@@ -224,41 +212,76 @@ export const dragmeCommand: CommandDefinition = {
       return;
     }
 
-    const now = Date.now();
     const timeoutMs = config.timeoutMinutes * 60_000;
-    const request: DragRequest = {
-      requestId: randomBytes(6).toString("hex"),
-      guildId: guild.id,
-      requesterId: interaction.user.id,
-      targetUserId: targetUser.id,
-      channelId: channel.id,
-      cardChannelId: requestChannel.id,
-      cardMessageId: "",
-      createdAt: now,
-      expiresAt: now + timeoutMs,
-    };
+    const creation = await withKeyLock(
+      services,
+      `${ModuleName}:create:${guildId}:${interaction.user.id}`,
+      async (): Promise<
+        | { ok: true }
+        | { ok: false; title: string; body: string }
+      > => {
+        const existing = await getPendingRequest(
+          services,
+          guildId,
+          interaction.user.id,
+        );
+        if (existing) {
+          if (existing.expiresAt > Date.now()) {
+            return {
+              ok: false,
+              title: "Already Pending",
+              body: "You already have a pending drag request.",
+            };
+          }
+          await deletePendingRequest(services, guildId, interaction.user.id);
+        }
 
-    const sent = await requestChannel
-      .send(cardCreateOptions(requestCard(request)))
-      .catch(() => null);
-    if (!sent) {
-      await fail(
-        "Could Not Post",
-        "The request card could not be posted in the configured channel.",
-      );
-      return;
-    }
-    request.cardMessageId = sent.id;
+        const now = Date.now();
+        const request: DragRequest = {
+          requestId: randomBytes(6).toString("hex"),
+          guildId,
+          requesterId: interaction.user.id,
+          targetUserId: targetUser.id,
+          channelId: channel.id,
+          cardChannelId: requestChannel.id,
+          cardMessageId: "",
+          createdAt: now,
+          expiresAt: now + timeoutMs,
+        };
 
-    try {
-      await savePendingRequest(services, request, timeoutMs + SweepGraceMs);
-    } catch (error) {
-      services.observability.logger.error("dragme request save failed", {
-        guildId: guild.id,
-        error,
-      });
-      await sent.delete().catch(() => undefined);
-      await fail("Error", "Could not save your drag request.");
+        const sent = await requestChannel
+          .send(cardCreateOptions(requestCard(request)))
+          .catch(() => null);
+        if (!sent) {
+          return {
+            ok: false,
+            title: "Could Not Post",
+            body: "The request card could not be posted in the configured channel.",
+          };
+        }
+        request.cardMessageId = sent.id;
+
+        try {
+          await savePendingRequest(services, request, timeoutMs + SweepGraceMs);
+        } catch (error) {
+          services.observability.logger.error("dragme request save failed", {
+            guildId,
+            error,
+          });
+          await sent.delete().catch(() => undefined);
+          return {
+            ok: false,
+            title: "Error",
+            body: "Could not save your drag request.",
+          };
+        }
+
+        return { ok: true };
+      },
+    );
+
+    if (!creation.ok) {
+      await fail(creation.title, creation.body);
       return;
     }
 

@@ -1,4 +1,4 @@
-import type { ModuleServices } from "@lumi/module-kit";
+import { type ModuleServices, requireGuildId } from "@lumi/module-kit";
 import {
   cardCreateOptions,
   ephemeralCard,
@@ -403,15 +403,10 @@ export async function handleBoosterRoleInteraction(
   const parsed = parseInteractionId(interaction.customId);
   if (!parsed) return;
 
-  const guildId = interaction.guildId;
-  if (!guildId) {
-    await interaction.reply(
-      ephemeralCard(
-        makeErrorCard("Server Only", "Booster roles only work inside a server."),
-      ),
-    );
-    return;
-  }
+  const guildId = requireGuildId(
+    interaction,
+    "Booster roles only work inside a server.",
+  );
   if (!services.modules.isEnabled(guildId, ModuleName)) {
     await interaction.reply(
       ephemeralCard(

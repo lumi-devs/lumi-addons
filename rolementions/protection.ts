@@ -1,11 +1,6 @@
-import type { ModuleServices } from "@lumi/module-kit";
-import { withKeyLock } from "@lumi/module-kit";
+import { canManageRole, withKeyLock, type ModuleServices } from "@lumi/module-kit";
 import { type CardReply, noPingCard } from "@lumi/ui";
-import {
-  PermissionFlagsBits,
-  type Guild,
-  type Role,
-} from "discord.js";
+import type { Guild, Role } from "discord.js";
 import { ModuleName } from "./config.js";
 import {
   deleteBlock,
@@ -53,34 +48,14 @@ async function resolveRole(guild: Guild, roleId: string): Promise<Role | null> {
 }
 
 async function checkRole(guild: Guild, role: Role): Promise<RoleCheck> {
-  if (role.id === guild.id) {
+  if (!guild.members.me) {
+    await guild.members.fetchMe().catch(() => null);
+  }
+  const check = canManageRole(guild, role);
+  if (!check.ok) {
     return {
       ok: false,
-      reason: "The @everyone role cannot be protected or blocked.",
-    };
-  }
-  if (role.managed) {
-    return {
-      ok: false,
-      reason: "That role is managed by an integration and cannot be changed.",
-    };
-  }
-  const bot =
-    guild.members.me ??
-    (await guild.members.fetchMe().catch(() => null));
-  if (!bot) {
-    return { ok: false, reason: "I cannot inspect my server member." };
-  }
-  if (!bot.permissions.has(PermissionFlagsBits.ManageRoles)) {
-    return {
-      ok: false,
-      reason: "I need the **Manage Roles** permission to change that role.",
-    };
-  }
-  if (role.position >= bot.roles.highest.position) {
-    return {
-      ok: false,
-      reason: "That role is above or equal to my highest role.",
+      reason: check.reason ?? "That role cannot be managed.",
     };
   }
   return { ok: true, role };

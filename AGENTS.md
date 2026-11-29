@@ -72,12 +72,16 @@ Allowed bare imports: `@lumi/module-kit`, `@lumi/foundation`, `@lumi/ui`, `disco
 `index.ts` default-exports `defineModule({...})` from `@lumi/module-kit`. Required fields: `name`, `displayName`, `emoji`, `description`, `version`, `config`, `commands`, `listeners`, `tasks`, `onLoad`, `onUnload`.
 
 - `config` is a zod schema; parse defaults with `schema.parse({})`.
-- Read config with `services.moduleConfig.read(guildId, services.moduleName ?? ModuleName, ConfigKey)`.
+- Read and validate config with `readTypedConfig(services, schema, key, guildId)` from `@lumi/module-kit` (uses `services.cache` when present and parses via the zod schema).
 - Commands: `data: new SlashCommandBuilder()`, `execute(interaction, services)`.
+- Guard guild-only interactions with `requireGuild(interaction, message?)` or `requireGuildId(interaction, message?)` from `@lumi/module-kit`.
+- Check permit access with `hasPermitAccess(services, interaction, node)` from `@lumi/module-kit` (respects `enforcePermits` and manager bypass); still verify Discord permissions for bot actions.
+- Check role manageability before assigning, editing, or deleting roles with `canManageRole(guild, role)` from `@lumi/module-kit`.
+- Fetch external images with `safeFetchImage(url, options?)` from `@lumi/module-kit` (SSRF-hardened, DNS-pinned, enforces `image/*` content-type).
 - Component and modal handlers: one `interactionCreate` listener per addon, filtered by a customId prefix of `${ModuleName}:`.
 - Periodic work: `TaskDefinition` with a 5-field cron and a per-guild state guard.
 - One-shot work: `services.scheduler`.
-- `requiredPermit` on mod/admin commands. Dispatch enforces it; still verify Discord permissions for bot actions.
+- `requiredPermit` on mod/admin commands. Dispatch enforces it; still check `hasPermitAccess` when evaluating subcommands or component actions.
 - NEVER set `defaultMemberPermissions` on builders.
 
 ## Data
@@ -85,18 +89,20 @@ Allowed bare imports: `@lumi/module-kit`, `@lumi/foundation`, `@lumi/ui`, `disco
 All durable state goes through `services.helpers.moduleData` (Postgres + Redis cache):
 
 ```ts
-get / set / take / delete / deleteTarget / deleteModule / deleteForUser / list / incr / count
+get / set / take / delete / deleteTarget / deleteModule / deleteForUser / deleteForGuildUser / list / incr / count
 ```
 
 - `targetId` is the entity (`userId`, channelId, messageId, or `"_"` for guild-wide).
 - `key` is the record kind.
 - Use `ttlMs` for expiring records instead of manual timestamps.
-- Use `list({ prefix })` for collections; never store unbounded arrays in one record.
-- `set` has no compare-and-swap. Wrap read-modify-write sequences with `withKeyLock(services, key, task, { deadlineMs })` from `@lumi/module-kit`; use `tryKeyLock` for non-blocking claims. Keys must be namespaced (`${ModuleName}:...`).
+- Use `incr` for atomic counters and `take` for atomic read-and-delete claims.
+- Use `list({ prefix, limit })` for collections; never store unbounded arrays in one record.
+- `set` has no compare-and-swap. Wrap read-modify-write sequences with `withKeyLock(services, key, task, { deadlineMs, lockTtlMs, pollMs })` from `@lumi/module-kit`; use `tryKeyLock(services, key, ttlMs)` for non-blocking claims. Keys must be namespaced (`${ModuleName}:...`).
+- Use `services.cache` (`NamespacedCache<unknown>`, isolated L1 in-memory + L2 Redis per module) for hot reads: call `services.cache.getOrLoad(key, ttlMs, loader, { negativeTtlMs })` for read-through and negative caching (caching `null` misses), and `services.cache.delete(...keys)` on writes.
 - Use `services.helpers.economy` for ledger-backed money.
 - No local files, no secrets, no `data/` directory.
 
-GDPR: implement `dataLifecycle.exportUserData` and `deleteUserData` whenever user data is stored. Use `moduleData.deleteForUser(ModuleName, userId)`.
+GDPR: implement `dataLifecycle.exportUserData` and `deleteUserData` whenever user data is stored. Use `moduleData.deleteForGuildUser(guildId, ModuleName, userId)` for guild-scoped deletion or `moduleData.deleteForUser(ModuleName, userId)` for global user deletion.
 
 ## UX
 
@@ -119,7 +125,9 @@ nix develop --command bun run test
 
 ## Style
 
-- No comments in new code.
+- Use `@lumi/module-kit` helpers directly; never add local wrapper shims or re-implementations.
+- No backward-compatibility shims, no dead code, no v1 fallbacks, no legacy migration code.
+- Keep functions small, single-purpose, and free of duplicated logic.
 - No `any`; prefer `unknown` + zod.
-- No compatibility shims, no dead code, no v1 fallbacks.
+- No comments in new code.
 - No cross-addon imports. No phantom imports.

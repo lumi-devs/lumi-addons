@@ -14,7 +14,7 @@ import {
   type MessageReplyOptions,
   type ModalSubmitInteraction,
 } from "discord.js";
-import { readConfig } from "../../config.js";
+import { getConfig } from "../../config.js";
 import {
   authorHashFor,
   getConfession,
@@ -44,7 +44,7 @@ import {
   deferEphemeral,
   isImageUpload,
   replyEphemeral,
-  requireGuild,
+  requireEnabledGuild,
   resolveReplyChannel,
   sendModeratorAudit,
 } from "../helpers.js";
@@ -55,7 +55,7 @@ export async function handleReplyButton(
   number: number,
   parentPath: string | null,
 ): Promise<void> {
-  const guildId = await requireGuild(interaction, services);
+  const guildId = await requireEnabledGuild(interaction, services);
   if (!guildId) return;
 
   const record = await getConfession(services, guildId, number);
@@ -96,7 +96,7 @@ export async function handleReplyButton(
     return;
   }
 
-  const config = await readConfig(services, guildId);
+  const config = await getConfig(services, guildId);
   await interaction.showModal(
     parentPath
       ? buildReplyToReplyModal(number, parentPath, config.allowImages)
@@ -166,7 +166,7 @@ export async function handleReplySubmit(
 ): Promise<void> {
   await deferEphemeral(interaction);
 
-  const guildId = await requireGuild(interaction, services);
+  const guildId = await requireEnabledGuild(interaction, services);
   if (!guildId) return;
 
   const record = await getConfession(services, guildId, number);
@@ -195,7 +195,7 @@ export async function handleReplySubmit(
     return;
   }
 
-  const config = await readConfig(services, guildId);
+  const config = await getConfig(services, guildId);
   const text = interaction.fields.getTextInputValue(ReplyTextId).trim();
   if (!text) {
     await replyEphemeral(

@@ -1,6 +1,5 @@
-import type { ModuleServices } from "@lumi/module-kit";
+import { readTypedConfig, type ModuleServices } from "@lumi/module-kit";
 import type { UserPrimaryGuild } from "discord.js";
-import { setTimeout as delay } from "node:timers/promises";
 import { z } from "zod";
 
 export const ModuleName = "promoter";
@@ -39,50 +38,26 @@ export interface PromoterStats {
   revokes: number;
 }
 
-const ConfigTtlMs = 15_000;
-const GrantedKey = "granted";
-const StatsKey = "stats";
+const GrantedTtlMs = 60_000;
+const GrantedNegativeTtlMs = 30_000;
+export const GrantedKey = "granted";
+const GrantsStatsKey = "stats:grants";
+const RevokesStatsKey = "stats:revokes";
 const StatsTarget = "_";
 
 export async function getConfig(
   services: ModuleServices,
   guildId: string,
 ): Promise<PromoterConfig> {
-  const cacheKey = `${ModuleName}:config:${guildId}`;
-  const cached = await services.helpers.cache
-    .get<PromoterConfig>(cacheKey)
-    .catch(() => null);
-  if (cached) {
-    const parsed = ConfigSchema.safeParse(cached);
-    if (parsed.success) return parsed.data;
-  }
-
-  let stored: unknown = null;
   try {
-    stored = await services.moduleConfig.read(
-      guildId,
-      services.moduleName ?? ModuleName,
-      ConfigKey,
-    );
+    return await readTypedConfig(services, ConfigSchema, ConfigKey, guildId);
   } catch (error) {
-    services.observability.logger.warn("promoter config read failed", {
-      guildId,
-      error,
-    });
-  }
-
-  const parsed = ConfigSchema.safeParse(stored ?? {});
-  if (!parsed.success) {
     services.observability.logger.warn(
-      "promoter config invalid, using defaults",
-      { guildId, issues: parsed.error.issues },
+      "promoter config read failed, using defaults",
+      { guildId, error },
     );
+    return ConfigSchema.parse({});
   }
-  const config = parsed.success ? parsed.data : ConfigSchema.parse({});
-  await services.helpers.cache.set(cacheKey, config, ConfigTtlMs).catch(() => {
-    return;
-  });
-  return config;
 }
 
 export function statusMatches(
@@ -114,60 +89,125 @@ export function describeSignals(statusMatched: boolean, tagMatched: boolean): st
   return signals.length > 0 ? signals.join(" + ") : "promotion";
 }
 
-export function getGranted(
+function grantedCacheKey(guildId: string, userId: string): string {
+  return `${ModuleName}:granted:${guildId}:${userId}`;
+}
+
+const ListPageSize = 1000;
+
+async function invalidateGrantedCache(
+  services: ModuleServices,
+  guildId: string,
+  userId: string,
+): Promise<void> {
+  await services.cache
+    ?.delete(grantedCacheKey(guildId, userId))
+    .catch(() => undefined);
+}
+
+export async function getGranted(
   services: ModuleServices,
   guildId: string,
   userId: string,
 ): Promise<GrantedRecord | null> {
-  return services.helpers.moduleData.get<GrantedRecord>(
-    guildId,
-    ModuleName,
-    userId,
-    GrantedKey,
-  );
+  const load = (): Promise<GrantedRecord | null> =>
+    services.helpers.moduleData.get<GrantedRecord>(
+      guildId,
+      ModuleName,
+      userId,
+      GrantedKey,
+    );
+
+  if (!services.cache) return load();
+  return (await services.cache.getOrLoad(
+    grantedCacheKey(guildId, userId),
+    GrantedTtlMs,
+    load,
+    { negativeTtlMs: GrantedNegativeTtlMs },
+  )) as GrantedRecord | null;
 }
 
-export function setGranted(
+export async function listGrantedUserIds(
+  services: ModuleServices,
+  guildId: string,
+): Promise<Set<string>> {
+  const ids = new Set<string>();
+  let after: { guildId: string; targetId: string; key: string } | undefined;
+  while (true) {
+    const batch = await services.helpers.moduleData.list<GrantedRecord>({
+      guildId,
+      moduleName: ModuleName,
+      key: GrantedKey,
+      limit: ListPageSize,
+      ...(after ? { after } : {}),
+    });
+    for (const entry of batch) {
+      ids.add(entry.targetId);
+    }
+    if (batch.length < ListPageSize) break;
+    const last = batch[batch.length - 1];
+    if (!last) break;
+    after = {
+      guildId: last.guildId,
+      targetId: last.targetId,
+      key: last.key,
+    };
+  }
+  return ids;
+}
+
+export async function setGranted(
   services: ModuleServices,
   guildId: string,
   userId: string,
   record: GrantedRecord,
 ): Promise<void> {
-  return services.helpers.moduleData.set(
+  await services.helpers.moduleData.set(
     guildId,
     ModuleName,
     userId,
     GrantedKey,
     record,
   );
+  await invalidateGrantedCache(services, guildId, userId);
 }
 
-export function clearGranted(
+export async function clearGranted(
   services: ModuleServices,
   guildId: string,
   userId: string,
 ): Promise<number> {
-  return services.helpers.moduleData.delete(
+  const deleted = await services.helpers.moduleData.delete(
     guildId,
     ModuleName,
     userId,
     GrantedKey,
   );
+  await invalidateGrantedCache(services, guildId, userId);
+  return deleted;
 }
 
 export async function getStats(
   services: ModuleServices,
   guildId: string,
 ): Promise<PromoterStats> {
-  const stored = await services.helpers.moduleData.get<Partial<PromoterStats>>(
-    guildId,
-    ModuleName,
-    StatsTarget,
-    StatsKey,
-  );
+  const [grants, revokes] = await Promise.all([
+    services.helpers.moduleData.get<number>(
+      guildId,
+      ModuleName,
+      StatsTarget,
+      GrantsStatsKey,
+    ),
+    services.helpers.moduleData.get<number>(
+      guildId,
+      ModuleName,
+      StatsTarget,
+      RevokesStatsKey,
+    ),
+  ]);
   return {
-    grants: typeof stored?.grants === "number" ? stored.grants : 0,
-    revokes: typeof stored?.revokes === "number" ? stored.revokes : 0,
+    grants: typeof grants === "number" ? grants : 0,
+    revokes: typeof revokes === "number" ? revokes : 0,
   };
 }
 
@@ -176,40 +216,12 @@ export async function bumpStats(
   guildId: string,
   field: keyof PromoterStats,
 ): Promise<void> {
-  const increment = async (): Promise<void> => {
-    const stats = await getStats(services, guildId);
-    stats[field] += 1;
-    await services.helpers.moduleData.set(
-      guildId,
-      ModuleName,
-      StatsTarget,
-      StatsKey,
-      stats,
-    );
-  };
-
-  if (!services.helpers.cache.distributed) {
-    await increment();
-    return;
-  }
-
-  const lockKey = `${ModuleName}:stats-lock:${guildId}`;
-  for (let attempt = 0; attempt < 25; attempt += 1) {
-    const release = await services.helpers.cache
-      .takeLock(lockKey, 5_000)
-      .catch(() => null);
-    if (!release) {
-      await delay(20);
-      continue;
-    }
-    try {
-      await increment();
-    } finally {
-      await release().catch(() => {
-        return;
-      });
-    }
-    return;
-  }
-  await increment();
+  const key = field === "grants" ? GrantsStatsKey : RevokesStatsKey;
+  await services.helpers.moduleData.incr(
+    guildId,
+    ModuleName,
+    StatsTarget,
+    key,
+    1,
+  );
 }

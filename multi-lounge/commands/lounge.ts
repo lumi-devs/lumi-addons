@@ -1,6 +1,6 @@
-import type { CommandDefinition } from "@lumi/module-kit";
+import { type CommandDefinition, requireGuildId } from "@lumi/module-kit";
 import { ephemeralCard, makeErrorCard, makeWarningCard } from "@lumi/ui";
-import { PermissionFlagsBits, SlashCommandBuilder } from "discord.js";
+import { MessageFlags, SlashCommandBuilder } from "discord.js";
 import { getConfig, ModuleName, readStats } from "../data.js";
 import { collectOccupancy, reconcileGuild } from "../lounge.js";
 import { statsCard } from "../ui.js";
@@ -16,18 +16,10 @@ export const loungeCommand: CommandDefinition = {
     ),
   requiredPermit: "mod.*",
   async execute(interaction, services) {
-    const guildId = interaction.guildId;
-    if (!guildId) {
-      await interaction.reply(
-        ephemeralCard(
-          makeErrorCard(
-            "Server Only",
-            "Lounge stats are only available inside a server.",
-          ),
-        ),
-      );
-      return;
-    }
+    const guildId = requireGuildId(
+      interaction,
+      "Lounge stats are only available inside a server.",
+    );
 
     if (!services.modules.isEnabled(guildId, ModuleName)) {
       await interaction.reply(
@@ -41,38 +33,22 @@ export const loungeCommand: CommandDefinition = {
       return;
     }
 
-    if (!interaction.memberPermissions?.has(PermissionFlagsBits.ManageGuild)) {
-      await interaction.reply(
-        ephemeralCard(
-          makeErrorCard(
-            "Missing Permission",
-            "You need the **Manage Server** permission to view lounge stats.",
-          ),
-        ),
-      );
-      return;
-    }
-
-    await interaction.deferReply();
+    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
     const config = await getConfig(services, guildId);
     if (!config) {
       await interaction.editReply(
-        ephemeralCard(
-          makeErrorCard(
-            "Config Unavailable",
-            "I couldn't read the lounge settings right now. Try again in a moment.",
-          ),
+        makeErrorCard(
+          "Config Unavailable",
+          "I couldn't read the lounge settings right now. Try again in a moment.",
         ),
       );
       return;
     }
     if (config.baseChannelIds.length === 0) {
       await interaction.editReply(
-        ephemeralCard(
-          makeWarningCard(
-            "Not Configured",
-            "Add one or more base voice channels in the module settings first.",
-          ),
+        makeWarningCard(
+          "Not Configured",
+          "Add one or more base voice channels in the module settings first.",
         ),
       );
       return;

@@ -1,12 +1,7 @@
 import { randomInt } from "node:crypto";
 import type { ModuleServices } from "@lumi/module-kit";
-import { tryKeyLock } from "@lumi/module-kit";
-import { ephemeralCard, makeErrorCard } from "@lumi/ui";
-import {
-  type ChatInputCommandInteraction,
-  type Guild,
-  PermissionFlagsBits,
-} from "discord.js";
+import { canManageRole, readTypedConfig, tryKeyLock } from "@lumi/module-kit";
+import type { Guild, GuildMember, Role } from "discord.js";
 import { z } from "zod";
 
 export const ModuleName = "economy-games";
@@ -41,60 +36,27 @@ export async function getConfig(
   services: ModuleServices,
   guildId: string,
 ): Promise<EconomyGamesConfig> {
-  let stored: unknown = null;
+  let config: EconomyGamesConfig;
   try {
-    stored = await services.moduleConfig.read(
-      guildId,
-      services.moduleName ?? ModuleName,
+    config = await readTypedConfig(
+      services,
+      ConfigSchema,
       ConfigKey,
+      guildId,
     );
   } catch (error) {
-    services.observability.logger.warn("config read failed", {
+    services.observability.logger.warn("failed to read economy-games config", {
       guildId,
       error,
     });
+    config = ConfigSchema.parse({});
   }
-  const parsed = ConfigSchema.safeParse(stored ?? {});
-  if (!parsed.success) {
-    services.observability.logger.warn("invalid config, using defaults", {
-      guildId,
-      issues: parsed.error.issues,
-    });
-  }
-  const config = parsed.success ? parsed.data : ConfigSchema.parse({});
   return {
     ...config,
     blackjackMax: Math.max(config.blackjackMin, config.blackjackMax),
     rouletteMax: Math.max(config.rouletteMin, config.rouletteMax),
     consumableMax: Math.max(config.consumableMin, config.consumableMax),
   };
-}
-
-export async function requireGuildId(
-  interaction: ChatInputCommandInteraction,
-  services: ModuleServices,
-): Promise<string | null> {
-  const guildId = interaction.guildId;
-  if (!guildId) {
-    await interaction.reply(
-      ephemeralCard(
-        makeErrorCard("Server Only", "This command only works inside a server."),
-      ),
-    );
-    return null;
-  }
-  if (!services.modules.isEnabled(guildId, ModuleName)) {
-    await interaction.reply(
-      ephemeralCard(
-        makeErrorCard(
-          "Module Disabled",
-          "Economy Games is disabled in this server.",
-        ),
-      ),
-    );
-    return null;
-  }
-  return guildId;
 }
 
 export function validateBet(
@@ -180,23 +142,9 @@ export async function claimCooldown(
 
   const raw = await cache.getString(key).catch(() => null);
   const stored = raw === null ? Number.NaN : Number(raw);
-  if (Number.isFinite(stored) && stored > now) {
-    return { ok: false, expiresAt: stored };
-  }
-
-  const retried = await cache
-    .setNx(key, String(expiresAt), duration)
-    .catch(() => false);
-  if (retried) return { ok: true, expiresAt };
-
-  const fallback = await cache.getString(key).catch(() => null);
-  const fallbackAt = fallback === null ? Number.NaN : Number(fallback);
   return {
     ok: false,
-    expiresAt:
-      Number.isFinite(fallbackAt) && fallbackAt > now
-        ? fallbackAt
-        : now + duration,
+    expiresAt: Number.isFinite(stored) && stored > now ? stored : expiresAt,
   };
 }
 
@@ -930,6 +878,29 @@ export function inventoryKey(name: string): string {
   return `${InventoryPrefix}${name.trim().toLowerCase()}`;
 }
 
+export async function listSold(
+  services: ModuleServices,
+  guildId: string,
+): Promise<Map<string, number>> {
+  const entries = await services.helpers.moduleData.list<unknown>({
+    guildId,
+    moduleName: ModuleName,
+    targetId: "_",
+    prefix: StockPrefix,
+  });
+  const sold = new Map<string, number>();
+  for (const entry of entries) {
+    const value = entry.value;
+    sold.set(
+      entry.key.slice(StockPrefix.length),
+      typeof value === "number" && Number.isFinite(value)
+        ? Math.max(0, Math.trunc(value))
+        : 0,
+    );
+  }
+  return sold;
+}
+
 export async function getSold(
   services: ModuleServices,
   guildId: string,
@@ -1031,6 +1002,23 @@ export async function consumeInventory(
   return remaining;
 }
 
+export async function getInventoryCount(
+  services: ModuleServices,
+  guildId: string,
+  userId: string,
+  name: string,
+): Promise<number> {
+  const value = await services.helpers.moduleData.get<unknown>(
+    guildId,
+    ModuleName,
+    userId,
+    inventoryKey(name),
+  );
+  return typeof value === "number" && Number.isFinite(value) && value > 0
+    ? Math.floor(value)
+    : 0;
+}
+
 export interface InventoryEntry {
   key: string;
   count: number;
@@ -1073,25 +1061,37 @@ export type RoleGrantResult =
   | { granted: true }
   | { granted: false; reason: RoleGrantFailure };
 
+async function resolveManageableRole(
+  guild: Guild,
+  userId: string,
+  roleId: string,
+): Promise<
+  | { ok: true; member: GuildMember; role: Role }
+  | { ok: false; reason: RoleGrantFailure }
+> {
+  const member = await guild.members.fetch(userId).catch(() => null);
+  if (!member) return { ok: false, reason: "missing_member" };
+  const role = await guild.roles.fetch(roleId).catch(() => null);
+  if (!role) return { ok: false, reason: "missing_role" };
+  const check = canManageRole(guild, role);
+  if (!check.ok) {
+    return {
+      ok: false,
+      reason: role.managed ? "managed_role" : "missing_permissions",
+    };
+  }
+  return { ok: true, member, role };
+}
+
 export async function grantRole(
   guild: Guild,
   userId: string,
   roleId: string,
 ): Promise<RoleGrantResult> {
-  const me = guild.members.me;
-  if (!me?.permissions.has(PermissionFlagsBits.ManageRoles)) {
-    return { granted: false, reason: "missing_permissions" };
-  }
-  const member = await guild.members.fetch(userId).catch(() => null);
-  if (!member) return { granted: false, reason: "missing_member" };
-  const role = await guild.roles.fetch(roleId).catch(() => null);
-  if (!role) return { granted: false, reason: "missing_role" };
-  if (role.managed) return { granted: false, reason: "managed_role" };
-  if (role.position >= me.roles.highest.position) {
-    return { granted: false, reason: "missing_permissions" };
-  }
+  const resolved = await resolveManageableRole(guild, userId, roleId);
+  if (!resolved.ok) return { granted: false, reason: resolved.reason };
   try {
-    await member.roles.add(role, "Economy Games shop");
+    await resolved.member.roles.add(resolved.role, "Economy Games shop");
     return { granted: true };
   } catch {
     return { granted: false, reason: "failed" };
@@ -1107,24 +1107,14 @@ export async function toggleRole(
   userId: string,
   roleId: string,
 ): Promise<RoleToggleResult> {
-  const me = guild.members.me;
-  if (!me?.permissions.has(PermissionFlagsBits.ManageRoles)) {
-    return { toggled: false, reason: "missing_permissions" };
-  }
-  const member = await guild.members.fetch(userId).catch(() => null);
-  if (!member) return { toggled: false, reason: "missing_member" };
-  const role = await guild.roles.fetch(roleId).catch(() => null);
-  if (!role) return { toggled: false, reason: "missing_role" };
-  if (role.managed) return { toggled: false, reason: "managed_role" };
-  if (role.position >= me.roles.highest.position) {
-    return { toggled: false, reason: "missing_permissions" };
-  }
+  const resolved = await resolveManageableRole(guild, userId, roleId);
+  if (!resolved.ok) return { toggled: false, reason: resolved.reason };
   try {
-    if (member.roles.cache.has(roleId)) {
-      await member.roles.remove(role, "Economy Games shop");
+    if (resolved.member.roles.cache.has(roleId)) {
+      await resolved.member.roles.remove(resolved.role, "Economy Games shop");
       return { toggled: true, equipped: false };
     }
-    await member.roles.add(role, "Economy Games shop");
+    await resolved.member.roles.add(resolved.role, "Economy Games shop");
     return { toggled: true, equipped: true };
   } catch {
     return { toggled: false, reason: "failed" };

@@ -1,8 +1,9 @@
 import { ephemeralCard, makeErrorCard, makeWarningCard } from "@lumi/ui";
 import type { ButtonInteraction, ChatInputCommandInteraction } from "discord.js";
 import type { ModuleServices } from "@lumi/module-kit";
-import { ModuleName, readConfig } from "./config.js";
+import { getConfig } from "./config.js";
 import { authorHashFor, isBanned, onCooldown } from "./data.js";
+import { requireEnabledGuild } from "./listeners/helpers.js";
 import { buildConfessModal } from "./ui.js";
 
 type ModalSource = ButtonInteraction | ChatInputCommandInteraction;
@@ -11,28 +12,10 @@ export async function openConfessModal(
   interaction: ModalSource,
   services: ModuleServices,
 ): Promise<void> {
-  const guildId = interaction.guildId;
-  if (!guildId) {
-    await interaction.reply(
-      ephemeralCard(
-        makeErrorCard("Server Only", "Confessions can only be used in a server."),
-      ),
-    );
-    return;
-  }
-  if (!services.modules.isEnabled(guildId, ModuleName)) {
-    await interaction.reply(
-      ephemeralCard(
-        makeErrorCard(
-          "Module Disabled",
-          "The Confessions module is disabled on this server.",
-        ),
-      ),
-    );
-    return;
-  }
+  const guildId = await requireEnabledGuild(interaction, services);
+  if (!guildId) return;
 
-  const config = await readConfig(services, guildId);
+  const config = await getConfig(services, guildId);
   if (!config.confessionChannelId) {
     await interaction.reply(
       ephemeralCard(

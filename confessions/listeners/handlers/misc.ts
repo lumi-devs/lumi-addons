@@ -18,7 +18,7 @@ import {
   buildConfessionList,
   UnmuteDmButtonPrefix,
 } from "../../ui.js";
-import { replyEphemeral, requireGuild } from "../helpers.js";
+import { replyEphemeral, requireEnabledGuild } from "../helpers.js";
 
 export async function handleDmOptOut(
   interaction: ButtonInteraction,
@@ -87,7 +87,7 @@ export async function handleListButton(
 
   if (action !== "prev" && action !== "next") return;
 
-  const guildId = await requireGuild(interaction, services);
+  const guildId = await requireEnabledGuild(interaction, services);
   if (!guildId) return;
 
   const page = Number(parts[4]);

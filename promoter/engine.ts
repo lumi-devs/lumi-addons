@@ -1,8 +1,12 @@
-import type { ModuleServices } from "@lumi/module-kit";
+import {
+  canManageRole,
+  tryKeyLock,
+  withKeyLock,
+  type ModuleServices,
+} from "@lumi/module-kit";
 import { cardCreateOptions, type CardReply } from "@lumi/ui";
 import {
   ActivityType,
-  PermissionFlagsBits,
   type GuildMember,
   type Presence,
   type Role,
@@ -14,6 +18,7 @@ import {
   describeSignals,
   getConfig,
   getGranted,
+  listGrantedUserIds,
   setGranted,
   statusMatches,
   wearsServerTag,
@@ -48,11 +53,8 @@ export function customStatusText(
 
 function manageableRole(member: GuildMember, roleId: string): Role | null {
   const role = member.guild.roles.cache.get(roleId);
-  if (!role || role.managed) return null;
-  const me = member.guild.members.me;
-  if (!me?.permissions.has(PermissionFlagsBits.ManageRoles)) return null;
-  if (me.roles.highest.position <= role.position) return null;
-  return role;
+  if (!role) return null;
+  return canManageRole(member.guild, role).ok ? role : null;
 }
 
 async function postLog(
@@ -89,17 +91,44 @@ async function note(
   }
 }
 
+export interface ConvergeInput {
+  guildId: string;
+  member: GuildMember;
+  statusText: string | null;
+  worn: boolean;
+}
+
+const inFlightConverge = new Map<string, Promise<ConvergeResult>>();
+
 export async function converge(
   services: ModuleServices,
-  input: {
-    guildId: string;
-    member: GuildMember;
-    statusText: string | null;
-    worn: boolean;
-  },
+  input: ConvergeInput,
+): Promise<ConvergeResult> {
+  if (input.member.user.bot) return "not-holding";
+
+  const key = `${input.guildId}:${input.member.id}`;
+  const existing = inFlightConverge.get(key);
+  if (existing) return existing;
+
+  const promise = withKeyLock(
+    services,
+    `${ModuleName}:converge:${key}`,
+    () => convergeUnlocked(services, input),
+  ).finally(() => {
+    if (inFlightConverge.get(key) === promise) {
+      inFlightConverge.delete(key);
+    }
+  });
+
+  inFlightConverge.set(key, promise);
+  return promise;
+}
+
+async function convergeUnlocked(
+  services: ModuleServices,
+  input: ConvergeInput,
 ): Promise<ConvergeResult> {
   const { guildId, member } = input;
-  if (member.user.bot) return "not-holding";
 
   const config = await getConfig(services, guildId);
   const roleId = config.promoterRoleId;
@@ -222,22 +251,37 @@ export async function sweepGuild(
     return empty;
   }
 
-  const members = await guild.members
-    .fetch({ withPresences: true })
-    .catch(() => null);
+  const [members, grantedIds] = await Promise.all([
+    guild.members.fetch({ withPresences: true }).catch(() => null),
+    listGrantedUserIds(services, guildId),
+  ]);
   if (!members) return empty;
+
+  const terms = config.matchTerms
+    .map((term) => term.trim())
+    .filter((term) => term.length > 0);
+  const statusEnabled = terms.length > 0;
 
   let checked = 0;
   let changed = 0;
   for (const member of members.values()) {
     if (member.user.bot) continue;
+    const statusText = customStatusText(member.presence);
+    const worn = wearsServerTag(member.user.primaryGuild, guildId);
+    const hasSignal =
+      (statusEnabled &&
+        statusText !== null &&
+        statusMatches(statusText, terms)) ||
+      (config.detectServerTag && worn);
+    if (!grantedIds.has(member.id) && !hasSignal) continue;
+
     checked += 1;
     try {
       const result = await converge(services, {
         guildId,
         member,
-        statusText: customStatusText(member.presence),
-        worn: wearsServerTag(member.user.primaryGuild, guildId),
+        statusText,
+        worn,
       });
       if (result === "granted" || result === "revoked") changed += 1;
     } catch (error) {
@@ -251,27 +295,33 @@ export async function sweepGuild(
   return { checked, changed };
 }
 
-async function sweepIfDue(
+export async function sweepIfDue(
   services: ModuleServices,
   guildId: string,
-): Promise<void> {
+): Promise<boolean> {
   const config = await getConfig(services, guildId);
-  if (!config.promoterRoleId) return;
+  if (!config.promoterRoleId) return false;
 
   const intervalMs = config.sweepIntervalMinutes * 60_000;
-  const lastKey = `${ModuleName}:sweep:${guildId}`;
-  const raw = await services.helpers.cache
-    .getString(lastKey)
-    .catch(() => null);
-  const last = raw === null ? 0 : Number(raw);
-  if (Number.isFinite(last) && Date.now() - last < intervalMs) return;
+  const dueKey = `${ModuleName}:sweep:${guildId}`;
+  const claimed = await services.helpers.cache
+    .setNx(dueKey, String(Date.now()), intervalMs)
+    .catch(() => false);
+  if (!claimed) return false;
 
-  await services.helpers.cache
-    .setString(lastKey, String(Date.now()), Math.max(intervalMs * 2, 60_000))
-    .catch(() => {
-      return;
-    });
-  await sweepGuild(services, guildId);
+  const release = await tryKeyLock(
+    services,
+    `${ModuleName}:sweep-lock:${guildId}`,
+    Math.max(intervalMs, 60_000),
+  );
+  if (!release) return false;
+
+  try {
+    await sweepGuild(services, guildId);
+    return true;
+  } finally {
+    await release().catch(() => undefined);
+  }
 }
 
 export async function runSweepTask(services: ModuleServices): Promise<void> {

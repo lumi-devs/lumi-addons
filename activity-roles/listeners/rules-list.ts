@@ -1,6 +1,7 @@
-import type {
-  ListenerDefinition,
-  ModuleServices,
+import {
+  type ListenerDefinition,
+  type ModuleServices,
+  requireGuildId,
 } from "@lumi/module-kit";
 import { ephemeralCard, makeErrorCard } from "@lumi/ui";
 import type { Interaction } from "discord.js";
@@ -28,8 +29,7 @@ export const rulesListListener: ListenerDefinition = {
       );
       return;
     }
-    const guildId = interaction.guildId;
-    if (!guildId) return;
+    const guildId = requireGuildId(interaction, "Activity Roles runs per server.");
     if (!services.modules.isEnabled(guildId, ModuleName)) {
       await interaction.reply(
         ephemeralCard(

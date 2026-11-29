@@ -1,4 +1,11 @@
-import type { CommandDefinition, ModuleServices } from "@lumi/module-kit";
+import {
+  canManageRole,
+  type CommandDefinition,
+  hasPermitAccess,
+  type ModuleServices,
+  requireGuild,
+  requireGuildId,
+} from "@lumi/module-kit";
 import {
   ephemeralCard,
   makeErrorCard,
@@ -19,13 +26,11 @@ import {
   removeBlacklist,
 } from "../data.js";
 import {
-  botRoleGuard,
   deleteBoosterRole,
   fetchMember,
   isEligible,
   loadOwnedRole,
   loadSharedRoles,
-  protectedRoleReason,
   removeUserFromShares,
 } from "../roles.js";
 import {
@@ -35,37 +40,6 @@ import {
   buildSharedPanel,
   type SharedRoleView,
 } from "../ui.js";
-
-async function hasPermit(
-  interaction: ChatInputCommandInteraction,
-  services: ModuleServices,
-  guild: Guild,
-  node: string,
-): Promise<boolean> {
-  const roles = interaction.member?.roles;
-  const roleIds = !roles
-    ? []
-    : Array.isArray(roles)
-      ? roles.filter((roleId) => roleId !== guild.id)
-      : Array.from(roles.cache.keys()).filter(
-          (roleId) => roleId !== guild.id,
-        );
-  const enforcePermits =
-    (await services.config.get(guild.id, "enforcePermits")) === true;
-  const result = await services.permits.explainPermit(
-    {
-      guildId: guild.id,
-      userId: interaction.user.id,
-      roleIds,
-      ...(interaction.channelId ? { channelId: interaction.channelId } : {}),
-      guildOwnerId: guild.ownerId,
-      permitNode: node,
-      ...(enforcePermits ? { managerBypass: false } : {}),
-    },
-    services.client,
-  );
-  return result.allowed;
-}
 
 async function runList(
   interaction: ChatInputCommandInteraction,
@@ -219,17 +193,15 @@ async function runDeleteRole(
     );
     return;
   }
-  const protection = protectedRoleReason(guild, role);
-  if (protection) {
+  const manageCheck = canManageRole(guild, role);
+  if (!manageCheck.ok) {
     await interaction.reply(
-      ephemeralCard(makeErrorCard("Can't Delete That Role", protection)),
-    );
-    return;
-  }
-  const guard = await botRoleGuard(guild, role);
-  if (guard) {
-    await interaction.reply(
-      ephemeralCard(makeErrorCard("Missing Permission", guard)),
+      ephemeralCard(
+        makeErrorCard(
+          "Can't Delete That Role",
+          manageCheck.reason ?? "I can't manage that role.",
+        ),
+      ),
     );
     return;
   }
@@ -478,16 +450,14 @@ const boosterRoleCommand: CommandDefinition = {
     ),
   guildOnly: true,
   async execute(interaction, services) {
-    const guild = interaction.guild;
-    const guildId = interaction.guildId;
-    if (!guild || !guildId) {
-      await interaction.reply(
-        ephemeralCard(
-          makeErrorCard("Server Only", "Booster roles only work inside a server."),
-        ),
-      );
-      return;
-    }
+    const guild = requireGuild(
+      interaction,
+      "Booster roles only work inside a server.",
+    );
+    const guildId = requireGuildId(
+      interaction,
+      "Booster roles only work inside a server.",
+    );
     if (!services.modules.isEnabled(guildId, ModuleName)) {
       await interaction.reply(
         ephemeralCard(
@@ -504,7 +474,7 @@ const boosterRoleCommand: CommandDefinition = {
     const subcommand = interaction.options.getSubcommand();
 
     if (group === "admin") {
-      if (!(await hasPermit(interaction, services, guild, PermitNode))) {
+      if (!(await hasPermitAccess(services, interaction, PermitNode))) {
         await interaction.reply(
           ephemeralCard(
             makeErrorCard(

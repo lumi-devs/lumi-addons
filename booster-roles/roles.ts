@@ -1,16 +1,10 @@
-import type { ModuleServices } from "@lumi/module-kit";
-import { withKeyLock } from "@lumi/module-kit";
+import { canManageRole, type ModuleServices, withKeyLock } from "@lumi/module-kit";
 import {
   cardCreateOptions,
   makeInfoCard,
   noPingCard,
 } from "@lumi/ui";
-import {
-  type Guild,
-  type GuildMember,
-  PermissionFlagsBits,
-  type Role,
-} from "discord.js";
+import type { Guild, GuildMember, Role } from "discord.js";
 import type { Config } from "./config.js";
 import {
   addOwnedRole,
@@ -132,30 +126,7 @@ export async function fetchRole(
   return guild.roles.fetch(roleId).catch(() => null);
 }
 
-export function protectedRoleReason(guild: Guild, role: Role): string | null {
-  if (role.id === guild.id) return "Discord's @everyone role can't be managed.";
-  if (role.managed) return "Managed roles can't be managed.";
-  return null;
-}
-
-export async function botRoleGuard(
-  guild: Guild,
-  target: Role,
-): Promise<string | null> {
-  const me =
-    guild.members.me ??
-    (await guild.members.fetchMe().catch(() => null));
-  if (!me) return "I couldn't resolve my own server member.";
-  if (!me.permissions.has(PermissionFlagsBits.ManageRoles)) {
-    return "I need the **Manage Roles** permission to do that.";
-  }
-  if (me.roles.highest.position <= target.position) {
-    return `My highest role must be above **${target.name}**.`;
-  }
-  return null;
-}
-
-export async function cleanupRoleRecord(
+export async function cleanupRoleRecordUnlocked(
   services: ModuleServices,
   guildId: string,
   record: RoleRecord,
@@ -165,6 +136,16 @@ export async function cleanupRoleRecord(
   for (const shareId of record.shares) {
     await removeSharedRole(services, guildId, shareId, record.roleId);
   }
+}
+
+export async function cleanupRoleRecord(
+  services: ModuleServices,
+  guildId: string,
+  record: RoleRecord,
+): Promise<void> {
+  await withRoleLock(services, `role:${guildId}:${record.roleId}`, () =>
+    cleanupRoleRecordUnlocked(services, guildId, record),
+  );
 }
 
 export interface OwnedRole {
@@ -276,14 +257,19 @@ async function createBoosterRoleUnlocked(
     };
   }
   const anchor = await fetchRole(guild, config.anchorRoleId);
-  if (!anchor || anchor.id === guild.id) {
+  if (!anchor) {
     return {
       ok: false,
       reason: "The configured anchor role no longer exists.",
     };
   }
-  const guard = await botRoleGuard(guild, anchor);
-  if (guard) return { ok: false, reason: guard };
+  const guard = canManageRole(guild, anchor);
+  if (!guard.ok) {
+    return {
+      ok: false,
+      reason: guard.reason ?? "I can't manage roles at the anchor position.",
+    };
+  }
 
   if (await getRoleByOwner(services, guild.id, member.id)) {
     return { ok: false, reason: "You already have a custom role." };
@@ -370,11 +356,8 @@ export async function renameBoosterRole(
   const name = validateRoleName(rawName, config.maxNameLength);
   if (!name.ok) return name.reason;
 
-  const protection = protectedRoleReason(guild, role);
-  if (protection) return protection;
-
-  const guard = await botRoleGuard(guild, role);
-  if (guard) return guard;
+  const check = canManageRole(guild, role);
+  if (!check.ok) return check.reason ?? "I couldn't rename the role.";
 
   const edited = await role
     .edit({ name: name.value, reason: "Booster role rename" })
@@ -393,11 +376,8 @@ export async function recolorBoosterRole(
     return "That's not a valid hex colour. Try something like `#5865F2`.";
   }
 
-  const protection = protectedRoleReason(guild, role);
-  if (protection) return protection;
-
-  const guard = await botRoleGuard(guild, role);
-  if (guard) return guard;
+  const check = canManageRole(guild, role);
+  if (!check.ok) return check.reason ?? "I couldn't recolor the role.";
 
   const edited = await role
     .edit({
@@ -442,8 +422,10 @@ export async function shareRoleWithMember(
     return { ok: false, reason: "That member is not in this server." };
   }
 
-  const guard = await botRoleGuard(guild, role);
-  if (guard) return { ok: false, reason: guard };
+  const guard = canManageRole(guild, role);
+  if (!guard.ok) {
+    return { ok: false, reason: guard.reason ?? "I can't manage that role." };
+  }
 
   const assigned = await target.roles
     .add(role, "Shared booster role")
@@ -632,7 +614,7 @@ async function logRoleRemoval(
   await channel.send(cardCreateOptions(card)).catch(() => undefined);
 }
 
-export async function deleteBoosterRole(
+export async function deleteBoosterRoleUnlocked(
   services: ModuleServices,
   guildId: string,
   record: RoleRecord,
@@ -647,10 +629,10 @@ export async function deleteBoosterRole(
     const role = await fetchRole(guild, record.roleId);
     if (role) {
       roleName = role.name;
-      if (protectedRoleReason(guild, role)) return false;
-      const guard = await botRoleGuard(guild, role);
+      if (role.id === guild.id || role.managed) return false;
+      const check = canManageRole(guild, role);
       deleted =
-        guard === null &&
+        check.ok &&
         (await role
           .delete(`Booster role cleanup: ${reason}`)
           .then(() => true)
@@ -667,10 +649,23 @@ export async function deleteBoosterRole(
   }
 
   if (shouldCleanup) {
-    await cleanupRoleRecord(services, guildId, record);
+    await cleanupRoleRecordUnlocked(services, guildId, record);
     await logRoleRemoval(services, config, record, roleName, reason);
   }
   return deleted;
+}
+
+export async function deleteBoosterRole(
+  services: ModuleServices,
+  guildId: string,
+  record: RoleRecord,
+  config: Config,
+  reason: string,
+): Promise<boolean> {
+  return withRoleLock(services, `role:${guildId}:${record.roleId}`, async () => {
+    const fresh = (await getRoleById(services, guildId, record.roleId)) ?? record;
+    return deleteBoosterRoleUnlocked(services, guildId, fresh, config, reason);
+  });
 }
 
 export async function purgeUserRoles(

@@ -3,8 +3,8 @@ import type { GuildMember, PartialGuildMember } from "discord.js";
 import { getConfig, ModuleName } from "../config.js";
 import { getRoleById, getRoleByOwner, setRoleRecord } from "../data.js";
 import {
-  cleanupRoleRecord,
-  deleteBoosterRole,
+  cleanupRoleRecordUnlocked,
+  deleteBoosterRoleUnlocked,
   fetchMember,
   fetchRole,
   isEligible,
@@ -40,12 +40,12 @@ const memberUpdateListener: ListenerDefinition = {
           updated.roleId,
         );
         if (!fresh) {
-          await cleanupRoleRecord(services, guildId, updated);
+          await cleanupRoleRecordUnlocked(services, guildId, updated);
           return;
         }
         const role = await fetchRole(guild, fresh.roleId);
         if (!role) {
-          await cleanupRoleRecord(services, guildId, fresh);
+          await cleanupRoleRecordUnlocked(services, guildId, fresh);
           return;
         }
 
@@ -72,7 +72,7 @@ const memberUpdateListener: ListenerDefinition = {
 
         if (fresh.graceUntil !== null) {
           if (fresh.graceUntil <= Date.now()) {
-            await deleteBoosterRole(
+            await deleteBoosterRoleUnlocked(
               services,
               guildId,
               fresh,
@@ -84,7 +84,7 @@ const memberUpdateListener: ListenerDefinition = {
         }
 
         if (config.graceHours <= 0) {
-          await deleteBoosterRole(
+          await deleteBoosterRoleUnlocked(
             services,
             guildId,
             fresh,

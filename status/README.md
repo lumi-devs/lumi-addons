@@ -21,8 +21,9 @@ Activity types: `Playing`, `Watching`, `Listening`, `Competing`, `Custom`, and
 `Streaming` status uses its text as the activity URL when the text is an
 `http(s)` link.
 
-Durations use `s`, `m`, and `h` suffixes and may be combined, for example `30s`,
-`5m`, `1h`, or `1h30m`. The minimum is 30 seconds and the maximum is 24 hours.
+Durations use `s`, `m`, and `h` suffixes and may be combined, for example `60s`,
+`5m`, `1h`, or `1h30m`. The minimum is 1 minute (60 seconds, matching the
+1-minute cron resolution) and the maximum is 24 hours.
 
 ## Placeholders
 
@@ -45,9 +46,8 @@ the controller. Other enabled servers keep their own cursor unchanged and do not
 touch the bot presence until they become the controller.
 
 Only servers where the module is enabled are rotation candidates. A cron task
-runs once per minute and applies the next status for the controller only when
-its `nextAt` timestamp is due. Because the task runs every minute, a
-30-second interval still applies at most once per minute. The state record stores
+runs once per minute (60-second resolution) and applies the next status for the
+controller only when its `nextAt` timestamp is due. The state record stores
 the cursor and next run time, so restarts do not create duplicate rotation
 chains.
 

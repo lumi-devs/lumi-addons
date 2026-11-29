@@ -1,5 +1,6 @@
+import { createHash } from "node:crypto";
 import { MessageFlags, SlashCommandBuilder } from "discord.js";
-import type { CommandDefinition } from "@lumi/module-kit";
+import type { CommandDefinition, ModuleServices } from "@lumi/module-kit";
 import { ephemeralCard, makeErrorCard } from "@lumi/ui";
 import { translationCard } from "../ui.js";
 
@@ -8,6 +9,7 @@ const DEFAULT_TARGET = "en";
 const MAX_INPUT_LENGTH = 2000;
 const MAX_OUTPUT_LENGTH = 3800;
 const REQUEST_TIMEOUT_MS = 10_000;
+const CACHE_TTL_MS = 10 * 60_000;
 const CODE_PATTERN = /^[a-z]{2,3}(?:-[a-z]{2,4})?$/i;
 
 const LANGUAGE_NAMES: Record<string, string> = {
@@ -138,6 +140,39 @@ async function fetchTranslation(
   return { ok: true, value: parsed };
 }
 
+export function translationCacheKey(target: string, text: string): string {
+  return `translate:${createHash("sha256").update(`${target}:${text}`).digest("hex")}`;
+}
+
+function isCachedTranslation(value: unknown): value is Translation {
+  if (!value || typeof value !== "object") return false;
+  const candidate = value as { text?: unknown; source?: unknown };
+  return (
+    typeof candidate.text === "string" &&
+    (candidate.source === null || typeof candidate.source === "string")
+  );
+}
+
+export async function translateText(
+  text: string,
+  target: string,
+  cache?: ModuleServices["cache"],
+  fetcher: typeof fetchTranslation = fetchTranslation,
+): Promise<{ ok: true; value: Translation } | { ok: false; error: string }> {
+  const key = translationCacheKey(target, text);
+  if (cache) {
+    const cached = await cache.get(key).catch(() => null);
+    if (isCachedTranslation(cached)) {
+      return { ok: true, value: cached };
+    }
+  }
+  const result = await fetcher(text, target);
+  if (result.ok && cache) {
+    await cache.set(key, result.value, CACHE_TTL_MS).catch(() => undefined);
+  }
+  return result;
+}
+
 export const translateCommand: CommandDefinition = {
   data: new SlashCommandBuilder()
     .setName("translate")
@@ -193,7 +228,7 @@ export const translateCommand: CommandDefinition = {
     const inputTruncated = rawText.length > MAX_INPUT_LENGTH;
     const text = inputTruncated ? rawText.slice(0, MAX_INPUT_LENGTH) : rawText;
     await interaction.deferReply({ flags: MessageFlags.Ephemeral });
-    const result = await fetchTranslation(text, target);
+    const result = await translateText(text, target, services.cache);
     if (!result.ok) {
       await interaction.editReply(makeErrorCard("Translation Failed", result.error));
       return;

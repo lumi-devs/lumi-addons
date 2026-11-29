@@ -4,7 +4,10 @@ import {
 } from "@lumi/module-kit";
 import { z } from "zod";
 import { activityRolesCommand } from "./commands/activityroles.js";
-import { invalidateRuleCache, ModuleName } from "./data.js";
+import {
+  invalidateGrantedCache,
+  ModuleName,
+} from "./data.js";
 import { memberAddListener } from "./listeners/member-add.js";
 import { memberRemoveListener } from "./listeners/member-remove.js";
 import { memberUpdateListener } from "./listeners/member-update.js";
@@ -30,11 +33,12 @@ const activityRolesModule: ModuleDefinition = defineModule({
         targetId: userId,
       });
     },
-    async deleteUserData(services, _guildId, userId) {
+    async deleteUserData(services, guildId, userId) {
       const deleted = await services.helpers.moduleData.deleteForUser(
         ModuleName,
         userId,
       );
+      await invalidateGrantedCache(services, guildId, userId);
       return { deleted };
     },
   },
@@ -47,13 +51,10 @@ const activityRolesModule: ModuleDefinition = defineModule({
     rulesListListener,
   ],
   tasks: [sweepTask],
-  async onLoad(_services) {
-    invalidateRuleCache();
+  async onLoad() {
     return [];
   },
-  async onUnload() {
-    invalidateRuleCache();
-  },
+  async onUnload() {},
 });
 
 export default activityRolesModule;

@@ -12,6 +12,21 @@ const KidsPrefix = "kids:";
 const DmOptPrefix = "dmopt:";
 const IndexPrefix = "c:";
 const BanPrefix = "ban:";
+const SaltCacheTtlMs = 24 * 60 * 60_000;
+const StatusCacheTtlMs = 30_000;
+const RecentConfessionsLimit = 1000;
+
+function saltCacheKey(guildId: string): string {
+  return `${ModuleName}:salt:${guildId}`;
+}
+
+function banCacheKey(guildId: string, authorHash: string): string {
+  return `${ModuleName}:ban:${guildId}:${authorHash}`;
+}
+
+function dmOptOutCacheKey(guildId: string, userId: string): string {
+  return `${ModuleName}:dmopt:${guildId}:${userId}`;
+}
 
 function withSaltLock<T>(
   services: ModuleServices,
@@ -87,18 +102,32 @@ export async function readSalt(
   services: ModuleServices,
   guildId: string,
 ): Promise<string | null> {
-  return services.helpers.moduleData.get<string>(
+  const key = saltCacheKey(guildId);
+  if (services.cache) {
+    const cached = await services.cache.get(key);
+    if (typeof cached === "string" && cached.length > 0) {
+      return cached;
+    }
+  }
+  const salt = await services.helpers.moduleData.get<string>(
     guildId,
     ModuleName,
     GuildTarget,
     SaltKey,
   );
+  if (salt && services.cache) {
+    await services.cache.set(key, salt, SaltCacheTtlMs).catch(() => undefined);
+  }
+  return salt;
 }
 
 export async function getSalt(
   services: ModuleServices,
   guildId: string,
 ): Promise<string> {
+  const cached = await readSalt(services, guildId);
+  if (cached) return cached;
+
   return withSaltLock(services, guildId, async () => {
     const existing = await readSalt(services, guildId);
     if (existing) return existing;
@@ -111,6 +140,11 @@ export async function getSalt(
       SaltKey,
       salt,
     );
+    if (services.cache) {
+      await services.cache
+        .set(saltCacheKey(guildId), salt, SaltCacheTtlMs)
+        .catch(() => undefined);
+    }
     return salt;
   });
 }
@@ -242,54 +276,37 @@ export async function listRecentConfessions(
   services: ModuleServices,
   guildId: string,
 ): Promise<ConfessionListItem[]> {
-  const [counter, entries] = await Promise.all([
-    readCounter(services, guildId),
-    services.helpers.moduleData.list<ConfessionIndex>({
-      guildId,
-      moduleName: ModuleName,
-      targetId: GuildTarget,
-      prefix: IndexPrefix,
-      limit: 5000,
-    }),
-  ]);
+  const counter = await readCounter(services, guildId);
+  if (counter < 1) return [];
 
-  const byNumber = new Map<number, ConfessionIndex>();
-  for (const entry of entries) {
-    const number = Number(entry.key.slice(IndexPrefix.length));
-    if (!Number.isInteger(number) || number < 1) continue;
-    byNumber.set(number, entry.value);
+  const startNumber = Math.max(1, counter - RecentConfessionsLimit + 1);
+  const numbers: number[] = [];
+  for (let number = counter; number >= startNumber; number -= 1) {
+    numbers.push(number);
   }
 
-  if (counter > 5000) {
-    const newest = Math.min(counter, 1000);
-    const numbers = Array.from(
-      { length: newest },
-      (_, offset) => counter - offset,
-    );
-    const missing = numbers.filter((number) => !byNumber.has(number));
-    for (let start = 0; start < missing.length; start += 50) {
-      const chunk = missing.slice(start, start + 50);
-      const values = await Promise.all(
-        chunk.map((number) =>
-          services.helpers.moduleData.get<ConfessionIndex>(
-            guildId,
-            ModuleName,
-            GuildTarget,
-            `${IndexPrefix}${number}`,
-          ),
+  const items: ConfessionListItem[] = [];
+  for (let offset = 0; offset < numbers.length; offset += 50) {
+    const chunk = numbers.slice(offset, offset + 50);
+    const values = await Promise.all(
+      chunk.map((number) =>
+        services.helpers.moduleData.get<ConfessionIndex>(
+          guildId,
+          ModuleName,
+          GuildTarget,
+          `${IndexPrefix}${number}`,
         ),
-      );
-      for (let index = 0; index < chunk.length; index += 1) {
-        const value = values[index];
-        if (value) byNumber.set(chunk[index]!, value);
+      ),
+    );
+    for (let i = 0; i < chunk.length; i += 1) {
+      const index = values[i];
+      if (index) {
+        items.push({ number: chunk[i]!, index });
       }
     }
   }
 
-  return [...byNumber.entries()]
-    .sort(([a], [b]) => b - a)
-    .slice(0, 1000)
-    .map(([number, index]) => ({ number, index }));
+  return items;
 }
 
 export async function deleteConfessionRecords(
@@ -438,6 +455,11 @@ export async function banAuthor(
     `${BanPrefix}${authorHash}`,
     record,
   );
+  if (services.cache) {
+    await services.cache
+      .delete(banCacheKey(guildId, authorHash))
+      .catch(() => undefined);
+  }
 }
 
 export async function unbanAuthor(
@@ -445,12 +467,18 @@ export async function unbanAuthor(
   guildId: string,
   authorHash: string,
 ): Promise<number> {
-  return services.helpers.moduleData.delete(
+  const deleted = await services.helpers.moduleData.delete(
     guildId,
     ModuleName,
     GuildTarget,
     `${BanPrefix}${authorHash}`,
   );
+  if (services.cache) {
+    await services.cache
+      .delete(banCacheKey(guildId, authorHash))
+      .catch(() => undefined);
+  }
+  return deleted;
 }
 
 export async function isBanned(
@@ -458,13 +486,22 @@ export async function isBanned(
   guildId: string,
   authorHash: string,
 ): Promise<boolean> {
-  const record = await services.helpers.moduleData.get<BanRecord>(
-    guildId,
-    ModuleName,
-    GuildTarget,
-    `${BanPrefix}${authorHash}`,
+  const loader = async (): Promise<boolean> => {
+    const record = await services.helpers.moduleData.get<BanRecord>(
+      guildId,
+      ModuleName,
+      GuildTarget,
+      `${BanPrefix}${authorHash}`,
+    );
+    return record !== null;
+  };
+  if (!services.cache) return loader();
+  const cached = await services.cache.getOrLoad(
+    banCacheKey(guildId, authorHash),
+    StatusCacheTtlMs,
+    loader,
   );
-  return record !== null;
+  return cached === true;
 }
 
 function cooldownKey(guildId: string, authorHash: string): string {
@@ -518,14 +555,19 @@ export async function setReplyDmOptOut(
       `${DmOptPrefix}${userId}`,
       marker,
     );
-    return;
+  } else {
+    await services.helpers.moduleData.delete(
+      guildId,
+      ModuleName,
+      GuildTarget,
+      `${DmOptPrefix}${userId}`,
+    );
   }
-  await services.helpers.moduleData.delete(
-    guildId,
-    ModuleName,
-    GuildTarget,
-    `${DmOptPrefix}${userId}`,
-  );
+  if (services.cache) {
+    await services.cache
+      .delete(dmOptOutCacheKey(guildId, userId))
+      .catch(() => undefined);
+  }
 }
 
 export async function hasReplyDmOptOut(
@@ -533,13 +575,22 @@ export async function hasReplyDmOptOut(
   guildId: string,
   userId: string,
 ): Promise<boolean> {
-  const marker = await services.helpers.moduleData.get<TimestampMarker>(
-    guildId,
-    ModuleName,
-    GuildTarget,
-    `${DmOptPrefix}${userId}`,
+  const loader = async (): Promise<boolean> => {
+    const marker = await services.helpers.moduleData.get<TimestampMarker>(
+      guildId,
+      ModuleName,
+      GuildTarget,
+      `${DmOptPrefix}${userId}`,
+    );
+    return marker !== null;
+  };
+  if (!services.cache) return loader();
+  const cached = await services.cache.getOrLoad(
+    dmOptOutCacheKey(guildId, userId),
+    StatusCacheTtlMs,
+    loader,
   );
-  return marker !== null;
+  return cached === true;
 }
 
 export async function readUserHashStatus(
