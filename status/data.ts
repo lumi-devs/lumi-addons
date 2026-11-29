@@ -1,5 +1,5 @@
 import type { ModuleServices } from "@lumi/module-kit";
-import { pickController, type ControllerCandidate } from "./logic.js";
+import { type ControllerCandidate, pickController } from "./logic.js";
 
 export const ModuleName = "status";
 export const TargetId = "_";

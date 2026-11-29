@@ -1,17 +1,17 @@
 import {
   isDiscordErrorCode,
-  withKeyLock,
-  withTryKeyLock,
   type ModuleServices,
   type TaskDefinition,
+  withKeyLock,
+  withTryKeyLock,
 } from "@lumi/module-kit";
 import { ModuleName, StateKey } from "../constants.js";
 import {
   deleteThreadState,
   readThreadState,
-  threadLockKey,
   type ThreadState,
   ThreadStateSchema,
+  threadLockKey,
 } from "../state.js";
 
 const ScanLimit = 5_000;

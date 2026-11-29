@@ -4,12 +4,12 @@ import {
   type TaskDefinition,
 } from "@lumi/module-kit";
 import type { Guild } from "discord.js";
-import { getConfig, ModuleName, type Config } from "../config.js";
+import { type Config, getConfig, ModuleName } from "../config.js";
 import {
   getRoleById,
   listRoleRecords,
-  setRoleRecord,
   type RoleRecord,
+  setRoleRecord,
 } from "../data.js";
 import {
   cleanupRoleRecordUnlocked,

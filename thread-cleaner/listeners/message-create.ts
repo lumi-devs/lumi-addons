@@ -8,8 +8,8 @@ import {
 } from "../constants.js";
 import {
   readThreadState,
-  threadLockKey,
   type ThreadState,
+  threadLockKey,
 } from "../state.js";
 
 export const messageCreateListener = defineListener({

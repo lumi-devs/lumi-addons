@@ -15,11 +15,11 @@ import {
   type StringSelectMenuInteraction,
 } from "discord.js";
 import {
-  ModuleName,
   claimCooldown,
   findCrimeTier,
   getActiveJail,
   getConfig,
+  ModuleName,
   rollCrime,
   setJail,
 } from "../data.js";

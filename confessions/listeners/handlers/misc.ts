@@ -9,9 +9,9 @@ import {
   row,
 } from "@lumi/ui";
 import {
+  type ButtonInteraction,
   ButtonStyle,
   MessageFlags,
-  type ButtonInteraction,
 } from "discord.js";
 import { listRecentConfessions, setReplyDmOptOut } from "../../data.js";
 import {

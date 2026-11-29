@@ -19,10 +19,10 @@ import {
   saveConfession,
 } from "../../data.js";
 import {
-  confessionCard,
   ConfessImageId,
   ConfessTextId,
   ConfessTitleId,
+  confessionCard,
 } from "../../ui.js";
 import {
   attachmentFromUpload,

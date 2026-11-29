@@ -5,8 +5,8 @@ import {
 import { ephemeralCard, makeErrorCard } from "@lumi/ui";
 import { MessageFlags, SlashCommandBuilder } from "discord.js";
 import {
-  ModuleName,
   getConfig,
+  ModuleName,
   parseRouletteChoice,
   resolveRoulette,
   spinRoulette,

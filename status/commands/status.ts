@@ -24,10 +24,10 @@ import {
   ModuleName,
   nextEntryId,
   PresenceStates,
-  saveEntries,
-  saveState,
   StateKey,
   type StatusEntry,
+  saveEntries,
+  saveState,
 } from "../data.js";
 import {
   formatDurationSeconds,

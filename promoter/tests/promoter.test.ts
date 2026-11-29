@@ -1,13 +1,13 @@
 import { describe, expect, it } from "bun:test";
 import type { ModuleServices } from "@lumi/module-kit";
-import { Collection, PermissionFlagsBits, type GuildMember, type Role } from "discord.js";
+import { Collection, type GuildMember, PermissionFlagsBits, type Role } from "discord.js";
 import {
-  ModuleName,
   bumpStats,
   clearGranted,
-  getGranted,
-  setGranted,
   type GrantedRecord,
+  getGranted,
+  ModuleName,
+  setGranted,
 } from "../data.js";
 import { converge, sweepGuild, sweepIfDue } from "../engine.js";
 

@@ -8,9 +8,9 @@ import {
   getState,
   ModuleName,
   type RotationState,
+  type StatusEntry,
   saveEntries,
   saveState,
-  type StatusEntry,
 } from "../data.js";
 import { applyNext, rotateTask } from "../tasks/rotate.js";
 

@@ -1,4 +1,4 @@
-import { readTypedConfig, type ModuleServices } from "@lumi/module-kit";
+import { type ModuleServices, readTypedConfig } from "@lumi/module-kit";
 import { z } from "zod";
 
 export const ModuleName = "confessions";

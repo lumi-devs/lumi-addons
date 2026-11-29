@@ -5,21 +5,21 @@ import {
   type ModuleServices,
   type TaskDefinition,
 } from "@lumi/module-kit";
-import { ephemeralCard, makeErrorCard, type CardReply } from "@lumi/ui";
+import { type CardReply, ephemeralCard, makeErrorCard } from "@lumi/ui";
 import {
-  MessageFlags,
   type GuildMember,
   type Interaction,
+  MessageFlags,
   type PartialGuildMember,
   type Presence,
 } from "discord.js";
 import { promoterCommand } from "./commands/promoter.js";
 import {
   ConfigSchema,
-  ModuleName,
   describeSignals,
   getConfig,
   getGranted,
+  ModuleName,
   statusMatches,
   wearsServerTag,
 } from "./data.js";

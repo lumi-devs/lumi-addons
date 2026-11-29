@@ -1,4 +1,5 @@
 import {
+  type CardReply,
   createActionButton,
   formatTimestamp,
   makeErrorCard,
@@ -7,11 +8,10 @@ import {
   makeWarningCard,
   noPingCard,
   row,
-  type CardReply,
 } from "@lumi/ui";
 import {
-  ModuleName,
   type GrantedRecord,
+  ModuleName,
   type PromoterConfig,
   type PromoterStats,
 } from "./data.js";

@@ -1,9 +1,9 @@
 import type { ModuleServices } from "@lumi/module-kit";
 import { z } from "zod";
 import {
-  ActivityTypeNames,
   type ActivityRule,
   type ActivityTypeName,
+  ActivityTypeNames,
 } from "./logic.js";
 
 export const ModuleName = "activity-roles";

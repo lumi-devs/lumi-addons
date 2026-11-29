@@ -1,5 +1,5 @@
-import { cardMessage } from "@lumi/ui";
 import type { ModuleServices } from "@lumi/module-kit";
+import { cardMessage } from "@lumi/ui";
 import { getConfession } from "./data.js";
 import { confessionCard } from "./ui.js";
 

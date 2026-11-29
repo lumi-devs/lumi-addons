@@ -14,8 +14,8 @@ import {
 } from "discord.js";
 import {
   allBusy,
-  claimCreationCooldown,
   type Config,
+  claimCreationCooldown,
   type ExtraLounge,
   getConfig,
   type LoungeStats,

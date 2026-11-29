@@ -1,6 +1,6 @@
+import type { ModuleServices } from "@lumi/module-kit";
 import { ephemeralCard, makeErrorCard, makeWarningCard } from "@lumi/ui";
 import type { ButtonInteraction, ChatInputCommandInteraction } from "discord.js";
-import type { ModuleServices } from "@lumi/module-kit";
 import { getConfig } from "./config.js";
 import { authorHashFor, isBanned, onCooldown } from "./data.js";
 import { requireEnabledGuild } from "./listeners/helpers.js";

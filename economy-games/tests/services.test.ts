@@ -5,13 +5,13 @@ import { shopCommand } from "../commands/shop.js";
 import {
   addInventory,
   ConfigKey,
-  ModuleName,
-  StockPrefix,
   claimCooldown,
   consumeInventory,
   getConfig,
   inventoryKey,
+  ModuleName,
   reserveStock,
+  StockPrefix,
   stockKey,
 } from "../data.js";
 import moduleDefinition from "../index.js";

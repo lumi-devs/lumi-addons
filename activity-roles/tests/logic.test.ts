@@ -1,14 +1,14 @@
-import { describe, it, expect } from "bun:test";
+import { describe, expect, it } from "bun:test";
+import { ActivityType, type Presence } from "discord.js";
 import {
-  normalizeActivityType,
-  activityTypeName,
+  type ActivityRule,
+  type ActivitySnapshot,
   activitiesFromPresence,
+  activityTypeName,
   matchingRules,
   matchRuleRoles,
-  type ActivitySnapshot,
-  type ActivityRule,
+  normalizeActivityType,
 } from "../logic.js";
-import { ActivityType, type Presence } from "discord.js";
 
 describe("normalizeActivityType", () => {
   it("normalizes matching string representations", () => {

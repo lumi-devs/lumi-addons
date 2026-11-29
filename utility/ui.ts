@@ -1,4 +1,4 @@
-import { makeErrorCard, makeInfoCard, makeSuccessCard, type CardReply } from "@lumi/ui";
+import { type CardReply, makeErrorCard, makeInfoCard, makeSuccessCard } from "@lumi/ui";
 
 export interface StolenEmoji {
   name: string;

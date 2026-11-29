@@ -6,7 +6,7 @@ import {
 } from "@lumi/module-kit";
 import type { Guild, GuildMember } from "discord.js";
 import { getGranted, listRules, ModuleName, setGranted } from "./data.js";
-import { matchRuleRoles, type ActivitySnapshot } from "./logic.js";
+import { type ActivitySnapshot, matchRuleRoles } from "./logic.js";
 
 const RoleChangeReason = "Activity role matches presence";
 

@@ -1,5 +1,7 @@
 import {
   AccentColors,
+  type CardOptions,
+  type CardReply,
   createActionButton,
   createPaginationRow,
   formatPageFooter,
@@ -8,8 +10,6 @@ import {
   makeInfoCard,
   noPingCard,
   row,
-  type CardOptions,
-  type CardReply,
 } from "@lumi/ui";
 import {
   ActionRowBuilder,
@@ -18,10 +18,10 @@ import {
   LabelBuilder,
   MediaGalleryBuilder,
   MediaGalleryItemBuilder,
+  type ModalActionRowComponentBuilder,
   ModalBuilder,
   TextInputBuilder,
   TextInputStyle,
-  type ModalActionRowComponentBuilder,
 } from "discord.js";
 import { ModuleName } from "./config.js";
 import type { ConfessionListItem } from "./data.js";

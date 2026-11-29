@@ -4,9 +4,9 @@ import {
   addSharedRole,
   getRoleByOwner,
   getUserRoleIndex,
+  type RoleRecord,
   removeSharedRole,
   setRoleRecord,
-  type RoleRecord,
 } from "../data.js";
 
 function createTestServices(options?: {

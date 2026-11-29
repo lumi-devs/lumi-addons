@@ -1,8 +1,8 @@
 import {
-  hasPermitAccess,
-  requireGuild,
   type CommandDefinition,
+  hasPermitAccess,
   type ModuleServices,
+  requireGuild,
 } from "@lumi/module-kit";
 import { ephemeralCard, makeErrorCard } from "@lumi/ui";
 import {
@@ -10,7 +10,7 @@ import {
   PermissionFlagsBits,
   SlashCommandBuilder,
 } from "discord.js";
-import { ModuleName, getConfig, getStats } from "../data.js";
+import { getConfig, getStats, ModuleName } from "../data.js";
 import { panelCard, statsCard } from "../ui.js";
 
 async function hasAdminAccess(

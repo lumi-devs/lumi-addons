@@ -1,8 +1,8 @@
 import {
-  ActivityKinds,
   type ActivityKind,
-  PresenceStates,
+  ActivityKinds,
   type PresenceState,
+  PresenceStates,
   type RotationState,
 } from "./data.js";
 

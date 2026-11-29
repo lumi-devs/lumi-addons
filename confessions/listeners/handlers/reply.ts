@@ -8,8 +8,8 @@ import {
   row,
 } from "@lumi/ui";
 import {
-  ButtonStyle,
   type ButtonInteraction,
+  ButtonStyle,
   type Message,
   type MessageReplyOptions,
   type ModalSubmitInteraction,
@@ -17,23 +17,23 @@ import {
 import { getConfig } from "../../config.js";
 import {
   authorHashFor,
+  type ConfessionRecord,
   getConfession,
   getReply,
   hasReplyDmOptOut,
   isBanned,
   nextReplyPath,
-  saveReply,
-  type ConfessionRecord,
   type ReplyRecord,
+  saveReply,
 } from "../../data.js";
 import {
   buildReplyModal,
   buildReplyToReplyModal,
   MuteDmButtonPrefix,
   quoteText,
-  replyCard,
   ReplyImageId,
   ReplyTextId,
+  replyCard,
 } from "../../ui.js";
 import {
   attachmentFromUpload,

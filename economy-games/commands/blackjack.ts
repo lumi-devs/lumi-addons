@@ -16,8 +16,6 @@ import type {
 } from "../data.js";
 import {
   BlackjackExpiryMs,
-  LockTtlMs,
-  ModuleName,
   buildDeck,
   drawCard,
   getBlackjack,
@@ -25,6 +23,8 @@ import {
   handValue,
   isBlackjack,
   isBust,
+  LockTtlMs,
+  ModuleName,
   saveBlackjack,
   settleBlackjack,
   shuffleDeck,

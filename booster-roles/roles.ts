@@ -22,10 +22,10 @@ import {
   getUserRoleIndex,
   isBlacklisted,
   listRoleRecords,
+  type RoleRecord,
   removeOwnedRole,
   removeSharedRole,
   setRoleRecord,
-  type RoleRecord,
 } from "./data.js";
 
 const ReservedNames: Record<string, true> = { everyone: true, here: true };

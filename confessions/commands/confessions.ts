@@ -1,7 +1,7 @@
 import {
-  requireGuildId,
   type CommandDefinition,
   type ModuleServices,
+  requireGuildId,
 } from "@lumi/module-kit";
 import {
   cardCreateOptions,
@@ -13,15 +13,15 @@ import {
   makeWarningCard,
 } from "@lumi/ui";
 import { PermissionFlagsBits, SlashCommandBuilder } from "discord.js";
-import { getConfig, ModuleName, type Config } from "../config.js";
 import { setConfessButton } from "../cards.js";
+import { type Config, getConfig, ModuleName } from "../config.js";
 import {
   banAuthor,
+  type ConfessionRecord,
   deleteConfessionRecords,
   getConfession,
   listRecentConfessions,
   unbanAuthor,
-  type ConfessionRecord,
 } from "../data.js";
 import { buildConfessionList } from "../ui.js";
 

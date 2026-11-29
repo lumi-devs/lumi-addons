@@ -1,9 +1,9 @@
 import {
+  type CommandDefinition,
   hasPermitAccess,
+  type ModuleServices,
   requireGuild,
   requireGuildId,
-  type CommandDefinition,
-  type ModuleServices,
 } from "@lumi/module-kit";
 import {
   ephemeralCard,
@@ -14,18 +14,18 @@ import {
   makeWarningCard,
 } from "@lumi/ui";
 import {
-  SlashCommandBuilder,
   type ChatInputCommandInteraction,
   type Guild,
+  SlashCommandBuilder,
 } from "discord.js";
 import {
   effectiveAutoBlockMinutes,
   findProtectedRole,
   MaxAutoBlockMinutes,
   ModuleName,
+  type RoleMentionsConfig,
   readConfig,
   saveConfig,
-  type RoleMentionsConfig,
 } from "../config.js";
 import {
   getBlock,

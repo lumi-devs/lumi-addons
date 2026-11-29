@@ -17,9 +17,9 @@ import {
   ButtonStyle,
   type ModalActionRowComponentBuilder,
   ModalBuilder,
+  type Role,
   TextInputBuilder,
   TextInputStyle,
-  type Role,
 } from "discord.js";
 import type { Config } from "./config.js";
 import type { ListedBlacklistRecord, RoleRecord } from "./data.js";

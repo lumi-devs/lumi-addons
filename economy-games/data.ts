@@ -1,9 +1,9 @@
 import { randomInt } from "node:crypto";
 import type { ModuleServices } from "@lumi/module-kit";
 import {
+  type CooldownClaimResult,
   canManageRole,
   claimCooldown as claimKitCooldown,
-  type CooldownClaimResult,
   readTypedConfig,
   tryKeyLock,
 } from "@lumi/module-kit";

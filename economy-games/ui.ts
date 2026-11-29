@@ -23,10 +23,10 @@ import type {
 } from "./data.js";
 import {
   CrimeTiers,
-  ModuleName,
   formatMoney,
   handLabel,
   handValue,
+  ModuleName,
   rouletteColor,
 } from "./data.js";
 

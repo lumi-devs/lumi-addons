@@ -24,13 +24,13 @@ import {
   upsertRule,
 } from "../data.js";
 import {
-  activitiesFromPresence,
+  type ActivitySnapshot,
   ActivityTypeNames,
+  activitiesFromPresence,
   activityTypeName,
   matchingRules,
   matchRuleRoles,
   normalizeActivityType,
-  type ActivitySnapshot,
 } from "../logic.js";
 import { roleAvailability } from "../runtime.js";
 import { formatRule, rulesPageCard } from "../ui.js";

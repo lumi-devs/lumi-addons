@@ -15,11 +15,11 @@ import {
 } from "discord.js";
 import type { GrindKind } from "../data.js";
 import {
-  Grinds,
-  ModuleName,
   claimCooldown,
   cooldownMinutesFor,
+  Grinds,
   getConfig,
+  ModuleName,
   rollGrind,
 } from "../data.js";
 import { grindResultCard } from "../ui.js";

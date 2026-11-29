@@ -1,11 +1,4 @@
 import {
-  DiscordAPIError,
-  type Guild,
-  MessageFlags,
-  PermissionFlagsBits,
-  SlashCommandBuilder,
-} from "discord.js";
-import {
   type CommandDefinition,
   mapWithConcurrency,
   requireGuild,
@@ -13,6 +6,13 @@ import {
   safeFetchImage,
 } from "@lumi/module-kit";
 import { ephemeralCard, makeErrorCard } from "@lumi/ui";
+import {
+  DiscordAPIError,
+  type Guild,
+  MessageFlags,
+  PermissionFlagsBits,
+  SlashCommandBuilder,
+} from "discord.js";
 import { type StealOutcome, type StolenEmoji, stealResultCard } from "../ui.js";
 
 const ModuleName = "utility";

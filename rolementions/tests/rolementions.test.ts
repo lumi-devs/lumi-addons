@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { createMockModuleServices } from "@lumi/module-kit/testing";
-import { PermissionFlagsBits, type Guild, type Role } from "discord.js";
+import { type Guild, PermissionFlagsBits, type Role } from "discord.js";
 import {
   ConfigSchema,
   ModuleName,
@@ -8,11 +8,11 @@ import {
   saveConfig,
 } from "../config.js";
 import {
+  type BlockRecord,
   getBlock,
   mentionsKey,
   recordRoleMentions,
   utcDayKey,
-  type BlockRecord,
 } from "../data.js";
 import { applyBlock, restoreBlock } from "../protection.js";
 

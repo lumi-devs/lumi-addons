@@ -1,11 +1,11 @@
 import {
   canManageMember,
   canManageRole,
+  type ModuleServices,
   withCoalescedKeyLock,
   withTryKeyLock,
-  type ModuleServices,
 } from "@lumi/module-kit";
-import { cardCreateOptions, type CardReply } from "@lumi/ui";
+import { type CardReply, cardCreateOptions } from "@lumi/ui";
 import {
   ActivityType,
   type GuildMember,
@@ -13,17 +13,17 @@ import {
   type Role,
 } from "discord.js";
 import {
-  ModuleName,
   bumpStats,
   clearGranted,
   describeSignals,
   getConfig,
   getGranted,
   listGrantedUserIds,
+  ModuleName,
+  type PromoterConfig,
   setGranted,
   statusMatches,
   wearsServerTag,
-  type PromoterConfig,
 } from "./data.js";
 import { logGrantCard, logRevokeCard } from "./ui.js";
 

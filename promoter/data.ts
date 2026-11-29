@@ -1,4 +1,4 @@
-import { readTypedConfig, type ModuleServices } from "@lumi/module-kit";
+import { type ModuleServices, readTypedConfig } from "@lumi/module-kit";
 import type { UserPrimaryGuild } from "discord.js";
 import { z } from "zod";
 

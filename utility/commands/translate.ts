@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
-import { MessageFlags, SlashCommandBuilder } from "discord.js";
 import type { CommandDefinition, ModuleServices } from "@lumi/module-kit";
 import { ephemeralCard, makeErrorCard } from "@lumi/ui";
+import { MessageFlags, SlashCommandBuilder } from "discord.js";
 import { translationCard } from "../ui.js";
 
 const ModuleName = "utility";

@@ -1,6 +1,6 @@
-import { describe, it, expect } from "bun:test";
-import { statusMatches, wearsServerTag, describeSignals } from "../data.js";
+import { describe, expect, it } from "bun:test";
 import type { UserPrimaryGuild } from "discord.js";
+import { describeSignals, statusMatches, wearsServerTag } from "../data.js";
 
 function pg(overrides: Partial<Pick<UserPrimaryGuild, "identityEnabled" | "identityGuildId">>): UserPrimaryGuild {
   return { identityEnabled: true, identityGuildId: "123", ...overrides } as UserPrimaryGuild;

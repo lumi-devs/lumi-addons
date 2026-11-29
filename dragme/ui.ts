@@ -1,7 +1,7 @@
 import type { ModuleServices } from "@lumi/module-kit";
 import {
-  cardMessage,
   type CardReply,
+  cardMessage,
   createActionButton,
   formatTimestamp,
   makeErrorCard,

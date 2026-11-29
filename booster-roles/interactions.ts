@@ -23,7 +23,7 @@ import type {
   UserSelectMenuInteraction,
 } from "discord.js";
 import { MessageFlags } from "discord.js";
-import { getConfig, ModuleName, type Config } from "./config.js";
+import { type Config, getConfig, ModuleName } from "./config.js";
 import { getBlacklistRecord, listBlacklist } from "./data.js";
 import { Ids, parseInteractionId } from "./ids.js";
 import {
@@ -34,11 +34,11 @@ import {
   loadOwnedRole,
   loadRoleById,
   loadSharedRoles,
+  type OwnedRole,
   recolorBoosterRole,
   removeShareFromRole,
   renameBoosterRole,
   shareRoleWithMember,
-  type OwnedRole,
 } from "./roles.js";
 import {
   buildBlacklistPageCard,
@@ -49,8 +49,8 @@ import {
   buildNameModal,
   buildOwnerPanel,
   buildSharedPanel,
-  type ShareOption,
   type SharedRoleView,
+  type ShareOption,
 } from "./ui.js";
 
 async function deferEphemeral(interaction: Interaction): Promise<void> {

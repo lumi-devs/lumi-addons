@@ -3,13 +3,13 @@ import type { ModuleServices } from "@lumi/module-kit";
 import { ActivityType, type Guild, type GuildMember, PermissionFlagsBits } from "discord.js";
 import {
   clearGranted,
+  deleteRule,
   getGranted,
   listGrantedTargets,
   listRules,
   ModuleName,
   setGranted,
   upsertRule,
-  deleteRule,
 } from "../data.js";
 import { reconcileMember, roleAvailability } from "../runtime.js";
 import { sweepGuild } from "../tasks/sweep.js";

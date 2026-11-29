@@ -1,7 +1,7 @@
 import {
   invalidateTypedConfig,
-  readTypedConfig,
   type ModuleServices,
+  readTypedConfig,
 } from "@lumi/module-kit";
 import { z } from "zod";
 

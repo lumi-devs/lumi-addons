@@ -16,8 +16,8 @@ import {
 import { getRoleById, getUserRoleIndex, type RoleRecord } from "./data.js";
 import { IdPrefix } from "./ids.js";
 import { handleBoosterRoleInteraction } from "./interactions.js";
-import memberUpdateListener from "./listeners/member-update.js";
 import memberRemoveListener from "./listeners/member-remove.js";
+import memberUpdateListener from "./listeners/member-update.js";
 import { purgeUserRoles } from "./roles.js";
 import { sweepTask } from "./tasks/sweep.js";
 

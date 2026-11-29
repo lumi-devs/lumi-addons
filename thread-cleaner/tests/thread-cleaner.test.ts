@@ -4,7 +4,7 @@ import { createMockModuleServices } from "@lumi/module-kit/testing";
 import type { Client, Message } from "discord.js";
 import { ConfigKey, ModuleName, StateKey } from "../constants.js";
 import { messageCreateListener } from "../listeners/message-create.js";
-import { ThreadStateSchema, type ThreadState } from "../state.js";
+import { type ThreadState, ThreadStateSchema } from "../state.js";
 import { cleanupTask } from "../tasks/cleanup.js";
 
 async function createTestServices(options?: {

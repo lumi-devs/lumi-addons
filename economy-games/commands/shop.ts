@@ -13,8 +13,6 @@ import {
 import { MessageFlags, SlashCommandBuilder } from "discord.js";
 import type { ShopItem } from "../data.js";
 import {
-  LockTtlMs,
-  ModuleName,
   addInventory,
   consumeInventory,
   findShopItem,
@@ -24,8 +22,10 @@ import {
   getInventoryCount,
   getSold,
   grantRole,
+  LockTtlMs,
   listInventory,
   listSold,
+  ModuleName,
   parseShopItems,
   releaseStock,
   reserveStock,

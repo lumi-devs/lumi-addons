@@ -1,19 +1,21 @@
 import {
   canManageRole,
+  type ModuleServices,
   resolveBotMember,
   resolveManageableRole,
   withKeyLock,
-  type ModuleServices,
 } from "@lumi/module-kit";
+
 export { resolveManageableRole };
+
 import { type CardReply, noPingCard } from "@lumi/ui";
 import type { Guild, Role } from "discord.js";
 import { ModuleName } from "./config.js";
 import {
+  type BlockRecord,
   deleteBlock,
   getBlock,
   setBlock,
-  type BlockRecord,
 } from "./data.js";
 import {
   buildBlockCard,
