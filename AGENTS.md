@@ -1,47 +1,44 @@
 # AGENTS.md
 
-Operating spec for AI coding agents working in `lumi-addons` (Lumi v2).
+Machine-optimized specification for AI agents operating in `lumi-addons` (Lumi v2).
 
-## Repo shape
+## 1. Repository Layout
 
-Every top-level directory is one independent addon module. There is no grouping, no supermodule, no nested addon.
+- Flat module layout: every addon is a top-level directory `<addon-name>/`. No nesting, no grouping, no supermodules.
+- Non-addon root entries: `scripts/`, `node_modules/`, `.lumi/`, dotfiles, root docs.
 
 ```
 <addon-name>/
-  manifest.json      # thin discovery metadata (required)
-  index.ts           # default export: defineModule({...}) (required)
-  commands/          # optional command definitions
-  listeners/         # optional discord.js listeners (components, modals, events)
-  tasks/             # optional scheduled task definitions
-  ui.ts              # optional card/view builders
-  data.ts            # optional moduleData accessors
-  tests/             # optional unit tests
-  README.md          # required user docs
+  manifest.json      # required: discovery metadata (apiVersion: 2)
+  index.ts           # required: default export defineModule({...})
+  commands/          # optional: SlashCommandBuilder + execute()
+  listeners/         # optional: defineListener({ event, handler })
+  tasks/             # optional: TaskDefinition (5-field cron)
+  ui.ts              # optional: @lumi/ui card/view builders
+  data.ts            # optional: moduleData + cache accessors
+  tests/             # optional: bun:test unit/runtime tests
+  README.md          # required: user-facing documentation
 ```
 
-Non-addon root directories: `scripts/`, `docs/`, `node_modules/`, `.lumi/`, dotfiles.
+## 2. Environment & Setup
 
-## Setup
-
-`bun` comes from the Nix devshell. Link this repo to a local Lumi v2 checkout:
+`bun` and `node` are provided by the Nix devshell. All commands must run via `nix develop --command ...`.
 
 ```bash
-(cd ../lumi-v2 && nix develop --command bun install)
-nix develop --command bun run setup        # creates .lumi + node_modules symlinks
+(cd ../lumi-v2 && nix develop --command sh -c 'bun install && bun run db:generate')
+nix develop --command bun run setup   # creates .lumi -> ../lumi-v2 and node_modules -> .lumi/node_modules
 ```
 
-Environment: `LUMI_PATH` overrides the default `../lumi-v2`.
+Override checkout path with `LUMI_PATH=/path/to/lumi-v2`.
 
-## Imports
+## 3. Import Rules (Enforced by `validate`)
 
-Allowed bare imports: `@lumi/module-kit`, `@lumi/foundation`, `@lumi/ui`, `discord.js`, `zod`, `node:*`, `bun:*`.
+- **Allowed bare specifiers:** `@lumi/module-kit`, `@lumi/module-kit/*`, `@lumi/foundation`, `@lumi/foundation/*`, `@lumi/ui`, `@lumi/ui/*`, `discord.js`, `zod`, `node:*`, `bun:*`.
+- **Relative imports:** MUST end in `.js` and MUST stay inside the addon directory.
+- **Forbidden imports:** sibling addons, `#src/*`, `#lib/*`, `lumi`, `@lumi-devs/*`, `@lumi/db`, `@lumi/module-runtime`, Prisma/Redis packages, or any unapproved package.
+- **UI:** import components only from `@lumi/ui`. NEVER construct `EmbedBuilder`.
 
-- Relative imports MUST end in `.js`.
-- Relative imports MUST stay inside the addon directory.
-- NEVER import from a sibling addon, `#src/*`, `#lib/*`, `lumi`, `@lumi-devs/*`, `@lumi/db`, `@lumi/module-runtime`, or any other internal package.
-- Import UI only from `@lumi/ui`; never construct embeds.
-
-## Manifest
+## 4. Manifest Schema (`manifest.json`)
 
 ```json
 {
@@ -62,74 +59,95 @@ Allowed bare imports: `@lumi/module-kit`, `@lumi/foundation`, `@lumi/ui`, `disco
 }
 ```
 
-- `name` MUST equal the directory name.
-- `entry` MUST exist.
-- `configFields[].key` MUST match a field in the zod config schema.
-- Categories are short UI groups: `Utility`, `Community`, `Moderation`, `Security`, `Economy`, `Voice`, `Roles`.
+Constraints:
+- Required keys: `apiVersion` (`2`), `name`, `displayName`, `emoji`, `description` (<= 200 chars), `version` (semver `x.y.z`), `entry` (existing file), `endUserDataStatement`.
+- `name` MUST equal the addon directory name.
+- `supermodule` and `submodules` keys are forbidden.
+- `configFields[].key` MUST be a string matching a key in the module's zod `config` schema.
+- `category` values: `Utility`, `Community`, `Moderation`, `Security`, `Economy`, `Voice`, `Roles`.
 
-## Module definition
+## 5. Module Entry (`index.ts`) & `@lumi/module-kit` Primitives
 
-`index.ts` default-exports `defineModule({...})` from `@lumi/module-kit`. Required fields: `name`, `displayName`, `emoji`, `description`, `version`, `config`, `commands`, `listeners`, `tasks`, `onLoad`, `onUnload`.
+Default export `defineModule({...})` from `@lumi/module-kit`.
+Required fields: `name`, `displayName`, `emoji`, `description`, `version`, `config`, `commands`, `listeners`, `tasks`, `onLoad`, `onUnload`.
+Optional fields: `dataLifecycle`, `components`, `rpcRoutes`, `permitNodes`, `onReady`, `onCommandError`, `dependencies`, `requirements`, `conflicts`.
 
-- `config` is a zod schema; parse defaults with `schema.parse({})`.
-- Read and validate config with `readTypedConfig(services, schema, key, guildId, { fallback })` from `@lumi/module-kit` (uses `services.cache` when present and parses via the zod schema).
-- Commands: `data: new SlashCommandBuilder()`, `execute(interaction, services)`.
-- Listeners: define typed discord.js listeners with `defineListener({ event, handler })` from `@lumi/module-kit`.
-- Guard guild-only interactions with `requireGuild(interaction, message?)` or `requireGuildId(interaction, message?)` from `@lumi/module-kit`.
-- Check permit access with `hasPermitAccess(services, interaction, node)` from `@lumi/module-kit` (respects `enforcePermits` and manager bypass); still verify Discord permissions for bot actions.
-- Check role manageability before assigning, editing, or deleting roles with `canManageRole(guild, role)` from `@lumi/module-kit`.
-- Fetch external images with `safeFetchImage(url, options?)` from `@lumi/module-kit` (SSRF-hardened, DNS-pinned, enforces `image/*` content-type).
-- Bound async fan-out with `mapWithConcurrency(items, limit, fn)` from `@lumi/module-kit`; check Discord API errors with `isDiscordErrorCode(error, ...codes)`.
-- Component and modal handlers: one `interactionCreate` listener per addon, filtered by a customId prefix of `${ModuleName}:`.
-- Periodic work: `TaskDefinition` with a 5-field cron and a per-guild state guard.
-- One-shot work: `services.scheduler`.
-- `requiredPermit` on mod/admin commands. Dispatch enforces it; still check `hasPermitAccess` when evaluating subcommands or component actions.
-- NEVER set `defaultMemberPermissions` on builders.
+Use `@lumi/module-kit` primitives directly (never wrap or re-implement):
 
-## Data
+- **Config:**
+  - `config` is a zod schema; resolve defaults via `schema.parse({})`.
+  - Read config: `readTypedConfig(services, schema, configKey, guildId, { fallback })` (uses `services.cache`).
+  - Invalidate config: `invalidateTypedConfig(services, configKey, guildId)`.
+- **Guards & Permissions:**
+  - Guild-only commands/interactions: `requireGuild(interaction, message?)`, `requireGuildId(interaction, message?)`.
+  - ID validation: `isSnowflake(value)`.
+  - Permits: set `requiredPermit` on mod/admin commands; check `hasPermitAccess(services, interaction, node)` for subcommands/components. NEVER set `defaultMemberPermissions` on builders.
+  - Bot permissions: `findMissingPermissions(member, required)` from `@lumi/module-kit`.
+  - Role/member hierarchy: `resolveGuild`, `resolveMember`, `resolveBotMember`, `canManageMember(bot, target)`, `canManageRole(guild, role)`, `resolveManageableRole(guild, roleId)`.
+- **Listeners & Components:**
+  - Typed listeners: `defineListener({ event, handler })`.
+  - Component/modal routing: one `interactionCreate` listener (or `components`) filtered by customId prefix `${ModuleName}:`.
+- **Network & Concurrency:**
+  - External images: `safeFetchImage(url, options?)` (SSRF-hardened, DNS-pinned, enforces `image/*`).
+  - Bounded fan-out: `mapWithConcurrency(items, limit, fn)`.
+  - Discord API errors: `isDiscordErrorCode(error, ...codes)`.
+- **Scheduling:**
+  - Recurring: `TaskDefinition` with 5-field cron + per-guild state guard.
+  - One-shot: `services.scheduler`.
+- **Testing (`@lumi/module-kit/testing`):**
+  - `createMockModuleServices(overrides?)` for in-memory `ModuleServices`, `moduleData`, and `cache` mocks.
 
-All durable state goes through `services.helpers.moduleData` (Postgres + Redis cache):
+## 6. Data (`services.helpers.moduleData`) & Cache (`services.cache`)
 
-```ts
-get / getMany / set / take / takeIf / delete / deleteTarget / deleteModule / deleteForUser / deleteForGuildUser / list / incr / incrBounded / count
-```
+All durable state MUST go through `services.helpers.moduleData` (Postgres + Redis) or `services.helpers.economy` (ledger-backed currency). No local files, no `data/` directory, no secrets.
 
-- `targetId` is the entity (`userId`, channelId, messageId, or `"_"` for guild-wide).
-- `key` is the record kind.
-- Use `ttlMs` for expiring records instead of manual timestamps (including `incr(..., delta, { ttlMs })` for expiring counters and `incrBounded(..., delta, { min, max, ttlMs })` for bounded atomic counters).
-- Use `getMany` for batched key reads, `take` for atomic read-and-delete claims, and `takeIf(predicate)` for conditional atomic claims.
-- Use `list({ prefix, limit })` for collections; never store unbounded arrays in one record.
-- `set` has no compare-and-swap. Wrap read-modify-write sequences with `withKeyLock(services, key, task, { deadlineMs, lockTtlMs, pollMs })` from `@lumi/module-kit`; use `withTryKeyLock(services, key, ttlMs, fn)` (or `tryKeyLock`) for non-blocking claims, `withCoalescedKeyLock(key, input, fn, services?, ttlMs?)` to coalesce concurrent in-flight updates (latest input wins), and `claimCooldown(services, key, ttlMs)` for atomic cooldown claims. Keys must be namespaced (`${ModuleName}:...`).
-- Use `services.cache` (`NamespacedCache<unknown>`, isolated L1 in-memory + L2 Redis per module) for hot reads: call `services.cache.get<T>(key)`, `services.cache.getOrLoad(key, ttlMs, loader, { negativeTtlMs })` for read-through and negative caching (caching `null` misses), and `services.cache.delete(...keys)` on writes.
-- Use `services.helpers.economy` for ledger-backed money.
-- No local files, no secrets, no `data/` directory.
+### `moduleData` Methods
+`get`, `getMany`, `set`, `take`, `takeIf`, `delete`, `deleteTarget`, `deleteModule`, `deleteForUser`, `deleteForGuildUser`, `list`, `incr`, `incrBounded`, `count`.
 
-GDPR: implement `dataLifecycle.exportUserData` and `deleteUserData` whenever user data is stored. Use `moduleData.deleteForGuildUser(guildId, ModuleName, userId)` for guild-scoped deletion or `moduleData.deleteForUser(ModuleName, userId)` for global user deletion.
+Rules:
+- `targetId`: entity ID (`userId`, `channelId`, `messageId`, or `"_"` for guild-wide).
+- `key`: record kind.
+- Expiring state: pass `{ ttlMs }` to `set`, `incr`, or `incrBounded` instead of manual timestamp expiry.
+- Atomic reads/counters: use `getMany` for batched keys, `incr` / `incrBounded` for counters, `take` for atomic read-and-delete, `takeIf(predicate)` for conditional atomic claims.
+- Collections: use `list({ prefix, limit })` with bounded pagination; never store unbounded arrays in a single record.
+- Locking (`@lumi/module-kit`): `set` has no CAS. Wrap read-modify-write sequences with:
+  - `withKeyLock(services, key, task, opts?)`
+  - `tryKeyLock(services, key, ttlMs)` / `withTryKeyLock(services, key, ttlMs, fn)` (non-blocking)
+  - `withCoalescedKeyLock(key, input, fn, services?, ttlMs?)` (coalesce concurrent updates)
+  - `claimCooldown(services, key, ttlMs)` (atomic cooldown claims)
+  - Lock keys MUST be namespaced: `${ModuleName}:...`.
 
-## UX
+### `services.cache` (`NamespacedCache<unknown>`)
+Isolated L1 (in-memory) + L2 (Redis) cache per module:
+- Hot reads: `services.cache.get<T>(key)` or `services.cache.getOrLoad(key, ttlMs, loader, { negativeTtlMs })` (use `negativeTtlMs` to cache `null` misses).
+- Invalidation: call `services.cache.delete(...keys)` on every write/delete path.
 
-- Components V2 only. Use card builders from `@lumi/ui`.
-- Errors and denials are ephemeral.
-- Panels embed the invoking user id in customIds and reject other users.
-- Public role/user mentions use `noPingCard`.
-- Paginate long lists; use timestamps for dates.
+### GDPR (`dataLifecycle`)
+Whenever user data is stored, implement `dataLifecycle.exportUserData` and `dataLifecycle.deleteUserData`:
+- Guild-scoped deletion: `moduleData.deleteForGuildUser(guildId, ModuleName, userId)`
+- Global deletion: `moduleData.deleteForUser(ModuleName, userId)`
 
-## Verification
+## 7. UX Rules
+
+- Components V2 only via `@lumi/ui` card builders (`noPingCard` for public role/user mentions).
+- Errors and permission denials MUST be ephemeral.
+- Interactive panels MUST embed the invoking `userId` in `customId` and reject other users.
+- Paginate long lists; format dates with Discord timestamps.
+
+## 8. Verification Commands
+
+All 4 gates MUST pass before committing:
 
 ```bash
 nix develop --command bun run validate
 nix develop --command bun run typecheck
 nix develop --command bun run lint
-nix develop --command bun run test
+nix develop --command bun test
 ```
 
-`validate` checks manifests, entry files, import boundaries, and supermodule leakage. Tests are for non-obvious pure logic only; use `createMockModuleServices` from `@lumi/module-kit/testing` to build in-memory `ModuleServices` mocks.
+## 9. Hard Style Constraints
 
-## Style
-
-- Use `@lumi/module-kit` helpers directly; never add local wrapper shims or re-implementations.
-- No backward-compatibility shims, no dead code, no v1 fallbacks, no legacy migration code.
-- Keep functions small, single-purpose, and free of duplicated logic.
-- No `any`; prefer `unknown` + zod.
-- No comments in new code.
-- No cross-addon imports. No phantom imports.
+- **Zero shims:** no backward-compatibility shims, no v1 fallbacks, no legacy migration code, no local helper wrappers around `@lumi/module-kit`.
+- **Zero comments:** no inline or block comments in new code.
+- **Strict types:** no `any`; use `unknown` + `zod`.
+- **Clean code:** small single-purpose functions, no duplicated logic, no dead code, no phantom imports.
