@@ -13,6 +13,8 @@ import {
   claimCooldown,
   clearCooldown,
   deleteConfessionRecords,
+  encryptAuthorId,
+  hasReplyDmOptOut,
   isBanned,
   listRecentConfessions,
   nextConfessionNumber,
@@ -229,6 +231,11 @@ export async function handleConfessSubmit(
     }
   }
 
+  const replyDmOptOut = await hasReplyDmOptOut(
+    services,
+    guildId,
+    interaction.user.id,
+  );
   const meta = {
     number,
     channelId: channel.id,
@@ -237,7 +244,7 @@ export async function handleConfessSubmit(
     title,
     text,
     imageUrl,
-    authorId: interaction.user.id,
+    replyToken: replyDmOptOut ? null : encryptAuthorId(interaction.user.id),
   };
   const index = {
     messageId: message.id,

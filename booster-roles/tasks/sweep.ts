@@ -1,4 +1,5 @@
 import {
+  mapWithConcurrency,
   type ModuleServices,
   resolveMember,
   type TaskDefinition,
@@ -99,7 +100,7 @@ async function sweepGuild(
 ): Promise<void> {
   const config = await getConfig(services, guild.id);
   const records = await listRoleRecords(services, guild.id);
-  for (const record of records) {
+  await mapWithConcurrency(records, 3, async (record) => {
     try {
       await sweepRole(services, guild, record, config);
     } catch (error) {
@@ -109,7 +110,7 @@ async function sweepGuild(
         error,
       });
     }
-  }
+  });
 }
 
 export async function sweepBoosterRoles(

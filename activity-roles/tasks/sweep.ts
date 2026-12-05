@@ -1,4 +1,5 @@
 import {
+  mapWithConcurrency,
   type ModuleServices,
   type TaskDefinition,
   withTryKeyLock,
@@ -49,12 +50,14 @@ export async function sweepGuild(
       const granted = new Set(grantedTargets);
       let checked = 0;
       let changed = 0;
+      const candidates = [...members.values()].filter((member) => {
+        if (member.user.bot) return false;
+        return Boolean(member.presence) || granted.has(member.id);
+      });
 
-      for (const member of members.values()) {
-        if (member.user.bot) continue;
-        const presence = member.presence;
-        if (!presence && !granted.has(member.id)) continue;
+      await mapWithConcurrency(candidates, 5, async (member) => {
         checked++;
+        const presence = member.presence;
         try {
           const outcome = await reconcileMember(
             services,
@@ -73,7 +76,7 @@ export async function sweepGuild(
             },
           );
         }
-      }
+      });
 
       for (const userId of granted) {
         if (members.has(userId)) continue;

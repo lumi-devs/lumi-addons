@@ -1,4 +1,10 @@
-import { createHash, randomBytes } from "node:crypto";
+import {
+  createCipheriv,
+  createDecipheriv,
+  createHash,
+  createHmac,
+  randomBytes,
+} from "node:crypto";
 import type { ModuleServices } from "@lumi/module-kit";
 import { withKeyLock } from "@lumi/module-kit";
 import { ModuleName } from "./config.js";
@@ -44,6 +50,7 @@ export interface ConfessionMeta {
   title?: string | null;
   text?: string | null;
   imageUrl?: string | null;
+  replyToken?: string | null;
   authorId?: string | null;
 }
 
@@ -52,6 +59,7 @@ export interface ReplyRecord {
   number: number;
   parentPath: string | null;
   authorHash: string;
+  replyToken?: string | null;
   authorId?: string | null;
   text: string;
   imageUrl: string | null;
@@ -94,8 +102,85 @@ export interface UserHashEraseResult {
   dmOptOutCleared: boolean;
 }
 
+const ReplyTokenVersion = "v1";
+const ReplyTokenIvBytes = 12;
+const ReplyTokenTagBytes = 16;
+
+let fallbackRuntimeSecret: Buffer | null = null;
+
+function getRuntimeSecret(): Buffer {
+  const raw = process.env.CONFESSIONS_PEPPER || process.env.BOT_TOKEN || null;
+  if (raw) {
+    return createHash("sha256")
+      .update("lumi:confessions:runtime-secret:v1:")
+      .update(raw)
+      .digest();
+  }
+  if (!fallbackRuntimeSecret) {
+    fallbackRuntimeSecret = randomBytes(32);
+  }
+  return fallbackRuntimeSecret;
+}
+
+function getHmacPepper(): Buffer {
+  return createHmac("sha256", getRuntimeSecret())
+    .update("lumi:confessions:hmac-pepper:v1")
+    .digest();
+}
+
+function getReplyTokenKey(): Buffer {
+  return createHmac("sha256", getRuntimeSecret())
+    .update("lumi:confessions:reply-token-aes256gcm:v1")
+    .digest();
+}
+
 export function hashAuthor(salt: string, userId: string): string {
-  return createHash("sha256").update(`${salt}${userId}`).digest("hex");
+  return createHmac("sha256", getHmacPepper())
+    .update(`${salt}:${userId}`)
+    .digest("hex");
+}
+
+export function encryptAuthorId(userId: string): string {
+  const iv = randomBytes(ReplyTokenIvBytes);
+  const cipher = createCipheriv("aes-256-gcm", getReplyTokenKey(), iv);
+  const ciphertext = Buffer.concat([
+    cipher.update(userId, "utf8"),
+    cipher.final(),
+  ]);
+  const tag = cipher.getAuthTag();
+  return [
+    ReplyTokenVersion,
+    iv.toString("base64url"),
+    tag.toString("base64url"),
+    ciphertext.toString("base64url"),
+  ].join(".");
+}
+
+export function decryptAuthorId(token: string): string | null {
+  if (!token || typeof token !== "string") return null;
+  const parts = token.split(".");
+  if (parts.length !== 4 || parts[0] !== ReplyTokenVersion) return null;
+  const [, ivB64, tagB64, ctB64] = parts as [string, string, string, string];
+
+  try {
+    const iv = Buffer.from(ivB64, "base64url");
+    const tag = Buffer.from(tagB64, "base64url");
+    const ciphertext = Buffer.from(ctB64, "base64url");
+    if (iv.length !== ReplyTokenIvBytes || tag.length !== ReplyTokenTagBytes) {
+      return null;
+    }
+    const decipher = createDecipheriv("aes-256-gcm", getReplyTokenKey(), iv, {
+      authTagLength: ReplyTokenTagBytes,
+    });
+    decipher.setAuthTag(tag);
+    const plaintext = Buffer.concat([
+      decipher.update(ciphertext),
+      decipher.final(),
+    ]);
+    return plaintext.toString("utf8");
+  } catch {
+    return null;
+  }
 }
 
 export async function readSalt(
@@ -611,16 +696,18 @@ export async function eraseUserHashData(
   guildId: string,
   userId: string,
 ): Promise<UserHashEraseResult> {
+  const salt = await readSalt(services, guildId);
+  const targetHash = salt ? hashAuthor(salt, userId) : null;
   const clearedAuthorLinks = await clearAuthorLinks(
     services,
     guildId,
     userId,
+    targetHash,
   );
   await setReplyDmOptOut(services, guildId, userId, false);
   const dmOptOutCleared = true;
 
-  const salt = await readSalt(services, guildId);
-  if (!salt) {
+  if (!targetHash) {
     return {
       deleted: 0,
       cooldownCleared: false,
@@ -629,11 +716,10 @@ export async function eraseUserHashData(
     };
   }
 
-  const authorHash = hashAuthor(salt, userId);
-  const cooldownCleared = await onCooldown(services, guildId, authorHash);
-  const deleted = await unbanAuthor(services, guildId, authorHash);
+  const cooldownCleared = await onCooldown(services, guildId, targetHash);
+  const deleted = await unbanAuthor(services, guildId, targetHash);
   if (cooldownCleared) {
-    await clearCooldown(services, guildId, authorHash);
+    await clearCooldown(services, guildId, targetHash);
   }
   return { deleted, cooldownCleared, clearedAuthorLinks, dmOptOutCleared };
 }
@@ -642,6 +728,7 @@ async function clearAuthorLinks(
   services: ModuleServices,
   guildId: string,
   userId: string,
+  targetHash: string | null,
 ): Promise<number> {
   let cleared = 0;
   const counter = await readCounter(services, guildId);
@@ -656,15 +743,29 @@ async function clearAuthorLinks(
     await Promise.all(
       numbers.map(async (number) => {
         const record = await getConfession(services, guildId, number);
-        if (record?.meta.authorId === userId) {
-          await services.helpers.moduleData.set(
-            guildId,
-            ModuleName,
-            record.index.messageId,
-            MetaKey,
-            { ...record.meta, authorId: null },
-          );
-          cleared += 1;
+        if (record) {
+          const hasLink =
+            record.meta.replyToken != null || record.meta.authorId != null;
+          const matches =
+            (targetHash !== null && record.meta.authorHash === targetHash) ||
+            record.meta.authorId === userId;
+          if (matches && hasLink) {
+            const updated: ConfessionMeta = {
+              ...record.meta,
+              replyToken: null,
+              ...(record.meta.authorId !== undefined
+                ? { authorId: null }
+                : {}),
+            };
+            await services.helpers.moduleData.set(
+              guildId,
+              ModuleName,
+              record.index.messageId,
+              MetaKey,
+              updated,
+            );
+            cleared += 1;
+          }
         }
 
         const replies = await services.helpers.moduleData.list<ReplyRecord>({
@@ -676,14 +777,29 @@ async function clearAuthorLinks(
         });
         await Promise.all(
           replies
-            .filter((entry) => entry.value.authorId === userId)
+            .filter((entry) => {
+              const hasLink =
+                entry.value.replyToken != null || entry.value.authorId != null;
+              const matches =
+                (targetHash !== null &&
+                  entry.value.authorHash === targetHash) ||
+                entry.value.authorId === userId;
+              return matches && hasLink;
+            })
             .map(async (entry) => {
+              const updated: ReplyRecord = {
+                ...entry.value,
+                replyToken: null,
+                ...(entry.value.authorId !== undefined
+                  ? { authorId: null }
+                  : {}),
+              };
               await services.helpers.moduleData.set(
                 guildId,
                 ModuleName,
                 GuildTarget,
                 `${ReplyIndexPrefix}${entry.value.path}`,
-                { ...entry.value, authorId: null },
+                updated,
               );
               cleared += 1;
             }),

@@ -1,6 +1,7 @@
-import type {
-  ModuleServices,
-  TaskDefinition,
+import {
+  mapWithConcurrency,
+  type ModuleServices,
+  type TaskDefinition,
 } from "@lumi/module-kit";
 import { ModuleName, readConfig } from "../config.js";
 import { listBlocks } from "../data.js";
@@ -25,7 +26,7 @@ export const sweepTask: TaskDefinition = {
       if (blocks.length === 0) continue;
 
       const config = await readConfig(services, guild.id);
-      for (const block of blocks) {
+      await mapWithConcurrency(blocks, 3, async (block) => {
         await reconcileBlock(
           services,
           guild,
@@ -37,7 +38,7 @@ export const sweepTask: TaskDefinition = {
             { guildId: guild.id, roleId: block.roleId, error },
           );
         });
-      }
+      });
     }
   },
 };

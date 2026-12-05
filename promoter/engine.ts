@@ -1,6 +1,7 @@
 import {
   canManageMember,
   canManageRole,
+  mapWithConcurrency,
   type ModuleServices,
   withCoalescedKeyLock,
   withTryKeyLock,
@@ -262,8 +263,11 @@ export async function sweepGuild(
     .filter((term) => term.length > 0);
   const statusEnabled = terms.length > 0;
 
-  let checked = 0;
-  let changed = 0;
+  const candidates: Array<{
+    member: GuildMember;
+    statusText: string | null;
+    worn: boolean;
+  }> = [];
   for (const member of members.values()) {
     if (member.user.bot) continue;
     const statusText = customStatusText(member.presence);
@@ -273,8 +277,14 @@ export async function sweepGuild(
         statusText !== null &&
         statusMatches(statusText, terms)) ||
       (config.detectServerTag && worn);
-    if (!grantedIds.has(member.id) && !hasSignal) continue;
+    if (grantedIds.has(member.id) || hasSignal) {
+      candidates.push({ member, statusText, worn });
+    }
+  }
 
+  let checked = 0;
+  let changed = 0;
+  await mapWithConcurrency(candidates, 5, async ({ member, statusText, worn }) => {
     checked += 1;
     try {
       const result = await converge(services, {
@@ -291,7 +301,7 @@ export async function sweepGuild(
         error,
       });
     }
-  }
+  });
   return { checked, changed };
 }
 
