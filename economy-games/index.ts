@@ -47,7 +47,7 @@ const moduleDefinition: ModuleDefinition = defineAddon({
   emoji: "🎰",
   description:
     "Blackjack, roulette, crime, work grinds, and a role-granting shop on the economy ledger.",
-  version: "2.0.0",
+  version: "2.1.0",
   config: ConfigSchema,
   dataLifecycle: {
     async exportUserData(
