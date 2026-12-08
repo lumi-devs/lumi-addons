@@ -4,8 +4,8 @@
   "displayName": "Economy Games",
   "emoji": "🎰",
   "category": "Economy",
-  "description": "Blackjack, roulette, crime, work grinds, and a role-granting shop on the economy ledger.",
-  "version": "2.0.0",
+  "description": "Blackjack, roulette, coinflip, dice, slots, crime, work grinds, and a role-granting shop on the economy ledger.",
+  "version": "2.1.0",
   "entry": "index.ts",
   "configKey": "economy-games-config",
   "configFields": [
@@ -54,6 +54,60 @@
       "default": 500,
       "min": 1,
       "category": "Roulette"
+    },
+    {
+      "key": "coinflipMin",
+      "label": "Coinflip Minimum Bet",
+      "type": "number",
+      "description": "Smallest allowed coinflip bet.",
+      "default": 5,
+      "min": 1,
+      "category": "Coinflip"
+    },
+    {
+      "key": "coinflipMax",
+      "label": "Coinflip Maximum Bet",
+      "type": "number",
+      "description": "Largest allowed coinflip bet.",
+      "default": 500,
+      "min": 1,
+      "category": "Coinflip"
+    },
+    {
+      "key": "diceMin",
+      "label": "Dice Minimum Bet",
+      "type": "number",
+      "description": "Smallest allowed dice bet.",
+      "default": 5,
+      "min": 1,
+      "category": "Dice"
+    },
+    {
+      "key": "diceMax",
+      "label": "Dice Maximum Bet",
+      "type": "number",
+      "description": "Largest allowed dice bet.",
+      "default": 500,
+      "min": 1,
+      "category": "Dice"
+    },
+    {
+      "key": "slotsMin",
+      "label": "Slots Minimum Bet",
+      "type": "number",
+      "description": "Smallest allowed slots bet.",
+      "default": 5,
+      "min": 1,
+      "category": "Slots"
+    },
+    {
+      "key": "slotsMax",
+      "label": "Slots Maximum Bet",
+      "type": "number",
+      "description": "Largest allowed slots bet.",
+      "default": 500,
+      "min": 1,
+      "category": "Slots"
     },
     {
       "key": "crimeCooldownMinutes",

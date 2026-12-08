@@ -92,8 +92,12 @@ Optional fields: `onLoad`, `onUnload`, `dataLifecycle`, `components`, `rpcRoutes
 - **Scheduling:**
   - Recurring: `TaskDefinition` with 5-field cron + per-guild state guard.
   - One-shot: `services.scheduler`.
+- **Shop perks:**
+  - `services.shop.register(perk)` in `onLoad`, then return the disposer. Economy owns price, debit, refund, stock, limits, and the expiry sweep.
+  - Import `ShopPerkDefinition`, `ShopPerkPurchase`, and `ShopPerkGrantResult` from `@lumi/addon-kit`.
+  - Store delivery state in `services.data` keyed by `purchase.purchaseId`; make `revoke` idempotent and return `{ ok: false, detail }` when delivery fails.
 - **Testing (`@lumi/module-kit/testing`):**
-  - `createMockModuleServices(overrides?)` for in-memory `ModuleServices` with `data`, `db` and `locks`.
+  - `createMockModuleServices(overrides?)` for in-memory `ModuleServices` with `data`, `db`, `locks`, and `shop`.
 
 ## 6. Data (`services.data`) & Cache (`services.cache`)
 

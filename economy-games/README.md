@@ -14,6 +14,9 @@ Requires Lumi with add-on API v3 (`apiVersion: 3`).
 
 - `/blackjack <bet>` — deal a hand and use **Hit** or **Stand**. Natural blackjack returns the configured `blackjackPayout` multiplier including the stake; a normal win returns `2x`; a push refunds the stake. The dealer stands on 17. Tables expire after 5 minutes; an abandoned hand forfeits the stake.
 - `/roulette <bet> [choice]` — single-zero wheel. `choice` accepts `red`, `black`, `odd`, `even`, `low` (1-18), `high` (19-36), `green`, or an exact number `0`-`36`. Even-money bets return `2x` the stake. Green and exact numbers pay `35:1` (`36x` including the stake). Without a choice the command shows the bet options.
+- `/coinflip <bet> <side>` — call `heads` or `tails`. A correct call returns `1.96x` the stake.
+- `/dice <bet> <choice>` — roll two dice. `over 7` and `under 7` return `2.35x`; `exactly 7` returns `5.7x`.
+- `/slots <bet>` — spin three reels. Three of a kind returns `12x`; exactly two cherries returns `1.5x`.
 
 ### Crime
 
@@ -65,6 +68,9 @@ Buying a role item still adds it to your inventory. If the bot lacks Manage Role
 | `blackjackMin` / `blackjackMax` | 5 / 500 | Blackjack bet range. |
 | `blackjackPayout` | 2.5 | Total natural blackjack return, including stake. |
 | `rouletteMin` / `rouletteMax` | 5 / 500 | Roulette bet range. |
+| `coinflipMin` / `coinflipMax` | 5 / 500 | Coinflip bet range. |
+| `diceMin` / `diceMax` | 5 / 500 | Dice bet range. |
+| `slotsMin` / `slotsMax` | 5 / 500 | Slots bet range. |
 | `crimeCooldownMinutes` | 10 | Crime cooldown and jail length. |
 | `workCooldownMinutes` | 30 | Work cooldown. |
 | `begCooldownMinutes` | 2 | Beg cooldown. |

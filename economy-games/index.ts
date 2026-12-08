@@ -9,7 +9,9 @@ import {
   blackjackCommand,
   handleBlackjackButton,
 } from "./commands/blackjack.js";
+import { coinflipCommand } from "./commands/coinflip.js";
 import { crimeCommand, handleCrimeSelect } from "./commands/crime.js";
+import { diceCommand } from "./commands/dice.js";
 import {
   begCommand,
   fishCommand,
@@ -18,6 +20,7 @@ import {
 } from "./commands/grind.js";
 import { rouletteCommand } from "./commands/roulette.js";
 import { shopCommand } from "./commands/shop.js";
+import { slotsCommand } from "./commands/slots.js";
 import { ConfigSchema, ModuleName } from "./data.js";
 import { migrateLegacyStock } from "./migration.js";
 
@@ -67,6 +70,9 @@ const moduleDefinition: ModuleDefinition = defineAddon({
   commands: [
     blackjackCommand,
     rouletteCommand,
+    coinflipCommand,
+    diceCommand,
+    slotsCommand,
     crimeCommand,
     workCommand,
     begCommand,

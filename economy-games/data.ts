@@ -25,6 +25,12 @@ export const ConfigSchema = z.object({
   blackjackPayout: z.coerce.number().min(1).max(5).default(2.5),
   rouletteMin: z.coerce.number().int().min(1).default(5),
   rouletteMax: z.coerce.number().int().min(1).default(500),
+  coinflipMin: z.coerce.number().int().min(1).default(5),
+  coinflipMax: z.coerce.number().int().min(1).default(500),
+  diceMin: z.coerce.number().int().min(1).default(5),
+  diceMax: z.coerce.number().int().min(1).default(500),
+  slotsMin: z.coerce.number().int().min(1).default(5),
+  slotsMax: z.coerce.number().int().min(1).default(500),
   crimeCooldownMinutes: z.coerce.number().int().min(0).max(10_080).default(10),
   workCooldownMinutes: z.coerce.number().int().min(0).max(10_080).default(30),
   begCooldownMinutes: z.coerce.number().int().min(0).max(10_080).default(2),
@@ -48,6 +54,9 @@ export async function getConfig(
     ...config,
     blackjackMax: Math.max(config.blackjackMin, config.blackjackMax),
     rouletteMax: Math.max(config.rouletteMin, config.rouletteMax),
+    coinflipMax: Math.max(config.coinflipMin, config.coinflipMax),
+    diceMax: Math.max(config.diceMin, config.diceMax),
+    slotsMax: Math.max(config.slotsMin, config.slotsMax),
     consumableMax: Math.max(config.consumableMin, config.consumableMax),
   };
 }

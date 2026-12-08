@@ -29,6 +29,12 @@ import {
   ModuleName,
   rouletteColor,
 } from "./data.js";
+import {
+  type CoinSide,
+  type DiceChoice,
+  SlotGlyphs,
+  type SlotSymbol,
+} from "./games.js";
 
 export function blackjackCard(state: BlackjackState): CardReply {
   const playerValue = handValue(state.player);
@@ -243,4 +249,67 @@ export function inventoryCard(
   return makeListCard("🎒 Inventory", lines, {
     footer: formatPageFooter(page - 1, totalPages, totalItems),
   });
+}
+
+export function coinflipResultCard(
+  bet: bigint,
+  choice: CoinSide,
+  landed: CoinSide,
+  payout: bigint,
+): CardReply {
+  const side = landed === "heads" ? "Heads" : "Tails";
+  const lines = [
+    `**Bet** — ${formatMoney(bet)} on **${choice}**`,
+    `**Landed** — ${side}`,
+  ];
+  if (payout > 0n) {
+    return makeSuccessCard("Coinflip — Win", [
+      ...lines,
+      `Returned — ${formatMoney(payout)}`,
+      `Net — +${formatMoney(payout - bet)}`,
+    ]);
+  }
+  return makeErrorCard("Coinflip — No Win", [...lines, `Lost — ${formatMoney(bet)}`]);
+}
+
+export function diceResultCard(
+  bet: bigint,
+  choice: DiceChoice,
+  rolled: readonly [number, number],
+  payout: bigint,
+): CardReply {
+  const label =
+    choice === "seven" ? "Exactly 7" : choice === "over" ? "Over 7" : "Under 7";
+  const lines = [
+    `**Bet** — ${formatMoney(bet)} on **${label}**`,
+    `**Rolled** — ${rolled[0]} + ${rolled[1]} = **${rolled[0] + rolled[1]}**`,
+  ];
+  if (payout > 0n) {
+    return makeSuccessCard("Dice — Win", [
+      ...lines,
+      `Returned — ${formatMoney(payout)}`,
+      `Net — +${formatMoney(payout - bet)}`,
+    ]);
+  }
+  return makeErrorCard("Dice — No Win", [...lines, `Lost — ${formatMoney(bet)}`]);
+}
+
+export function slotsResultCard(
+  bet: bigint,
+  reels: readonly [SlotSymbol, SlotSymbol, SlotSymbol],
+  payout: bigint,
+): CardReply {
+  const display = reels.map((symbol) => SlotGlyphs[symbol]).join(" · ");
+  const lines = [
+    `**Bet** — ${formatMoney(bet)}`,
+    `**Reels** — ${display}`,
+  ];
+  if (payout > 0n) {
+    return makeSuccessCard("Slots — Win", [
+      ...lines,
+      `Returned — ${formatMoney(payout)}`,
+      `Net — +${formatMoney(payout - bet)}`,
+    ]);
+  }
+  return makeErrorCard("Slots — No Win", [...lines, `Lost — ${formatMoney(bet)}`]);
 }
