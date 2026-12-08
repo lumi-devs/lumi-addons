@@ -30,8 +30,8 @@ function banCacheKey(guildId: string, authorHash: string): string {
   return `${ModuleName}:ban:${guildId}:${authorHash}`;
 }
 
-function dmOptOutCacheKey(guildId: string, userId: string): string {
-  return `${ModuleName}:dmopt:${guildId}:${userId}`;
+function dmOptOutCacheKey(guildId: string, authorHash: string): string {
+  return `${ModuleName}:dmopt:${guildId}:${authorHash}`;
 }
 
 function withSaltLock<T>(
@@ -51,7 +51,6 @@ export interface ConfessionMeta {
   text?: string | null;
   imageUrl?: string | null;
   replyToken?: string | null;
-  authorId?: string | null;
 }
 
 export interface ReplyRecord {
@@ -60,7 +59,6 @@ export interface ReplyRecord {
   parentPath: string | null;
   authorHash: string;
   replyToken?: string | null;
-  authorId?: string | null;
   text: string;
   imageUrl: string | null;
   isOp: boolean;
@@ -622,6 +620,25 @@ export async function clearCooldown(
   await services.helpers.cache.del(cooldownKey(guildId, authorHash));
 }
 
+async function clearDmOptOutByHash(
+  services: ModuleServices,
+  guildId: string,
+  authorHash: string,
+): Promise<number> {
+  const deleted = await services.helpers.moduleData.delete(
+    guildId,
+    ModuleName,
+    GuildTarget,
+    `${DmOptPrefix}${authorHash}`,
+  );
+  if (services.cache) {
+    await services.cache
+      .delete(dmOptOutCacheKey(guildId, authorHash))
+      .catch(() => undefined);
+  }
+  return deleted;
+}
+
 export async function setReplyDmOptOut(
   services: ModuleServices,
   guildId: string,
@@ -629,27 +646,26 @@ export async function setReplyDmOptOut(
   optOut: boolean,
 ): Promise<void> {
   if (optOut) {
+    const authorHash = await authorHashFor(services, guildId, userId);
     const marker: TimestampMarker = { at: Date.now() };
     await services.helpers.moduleData.set(
       guildId,
       ModuleName,
       GuildTarget,
-      `${DmOptPrefix}${userId}`,
+      `${DmOptPrefix}${authorHash}`,
       marker,
     );
-  } else {
-    await services.helpers.moduleData.delete(
-      guildId,
-      ModuleName,
-      GuildTarget,
-      `${DmOptPrefix}${userId}`,
-    );
+    if (services.cache) {
+      await services.cache
+        .delete(dmOptOutCacheKey(guildId, authorHash))
+        .catch(() => undefined);
+    }
+    return;
   }
-  if (services.cache) {
-    await services.cache
-      .delete(dmOptOutCacheKey(guildId, userId))
-      .catch(() => undefined);
-  }
+
+  const salt = await readSalt(services, guildId);
+  if (!salt) return;
+  await clearDmOptOutByHash(services, guildId, hashAuthor(salt, userId));
 }
 
 export async function hasReplyDmOptOut(
@@ -657,18 +673,22 @@ export async function hasReplyDmOptOut(
   guildId: string,
   userId: string,
 ): Promise<boolean> {
+  const salt = await readSalt(services, guildId);
+  if (!salt) return false;
+
+  const authorHash = hashAuthor(salt, userId);
   const loader = async (): Promise<boolean> => {
     const marker = await services.helpers.moduleData.get<TimestampMarker>(
       guildId,
       ModuleName,
       GuildTarget,
-      `${DmOptPrefix}${userId}`,
+      `${DmOptPrefix}${authorHash}`,
     );
     return marker !== null;
   };
   if (!services.cache) return loader();
   const cached = await services.cache.getOrLoad<boolean>(
-    dmOptOutCacheKey(guildId, userId),
+    dmOptOutCacheKey(guildId, authorHash),
     StatusCacheTtlMs,
     loader,
   );
@@ -697,38 +717,38 @@ export async function eraseUserHashData(
   userId: string,
 ): Promise<UserHashEraseResult> {
   const salt = await readSalt(services, guildId);
-  const targetHash = salt ? hashAuthor(salt, userId) : null;
-  const clearedAuthorLinks = await clearAuthorLinks(
-    services,
-    guildId,
-    userId,
-    targetHash,
-  );
-  await setReplyDmOptOut(services, guildId, userId, false);
-  const dmOptOutCleared = true;
-
-  if (!targetHash) {
+  if (!salt) {
     return {
       deleted: 0,
       cooldownCleared: false,
-      clearedAuthorLinks,
-      dmOptOutCleared,
+      clearedAuthorLinks: 0,
+      dmOptOutCleared: false,
     };
   }
 
-  const cooldownCleared = await onCooldown(services, guildId, targetHash);
-  const deleted = await unbanAuthor(services, guildId, targetHash);
+  const targetHash = hashAuthor(salt, userId);
+  const [clearedAuthorLinks, dmOptOutDeleted, cooldownCleared, deleted] =
+    await Promise.all([
+      clearAuthorLinks(services, guildId, targetHash),
+      clearDmOptOutByHash(services, guildId, targetHash),
+      onCooldown(services, guildId, targetHash),
+      unbanAuthor(services, guildId, targetHash),
+    ]);
   if (cooldownCleared) {
     await clearCooldown(services, guildId, targetHash);
   }
-  return { deleted, cooldownCleared, clearedAuthorLinks, dmOptOutCleared };
+  return {
+    deleted,
+    cooldownCleared,
+    clearedAuthorLinks,
+    dmOptOutCleared: dmOptOutDeleted > 0,
+  };
 }
 
 async function clearAuthorLinks(
   services: ModuleServices,
   guildId: string,
-  userId: string,
-  targetHash: string | null,
+  targetHash: string,
 ): Promise<number> {
   let cleared = 0;
   const counter = await readCounter(services, guildId);
@@ -743,29 +763,23 @@ async function clearAuthorLinks(
     await Promise.all(
       numbers.map(async (number) => {
         const record = await getConfession(services, guildId, number);
-        if (record) {
-          const hasLink =
-            record.meta.replyToken != null || record.meta.authorId != null;
-          const matches =
-            (targetHash !== null && record.meta.authorHash === targetHash) ||
-            record.meta.authorId === userId;
-          if (matches && hasLink) {
-            const updated: ConfessionMeta = {
-              ...record.meta,
-              replyToken: null,
-              ...(record.meta.authorId !== undefined
-                ? { authorId: null }
-                : {}),
-            };
-            await services.helpers.moduleData.set(
-              guildId,
-              ModuleName,
-              record.index.messageId,
-              MetaKey,
-              updated,
-            );
-            cleared += 1;
-          }
+        if (
+          record &&
+          record.meta.authorHash === targetHash &&
+          record.meta.replyToken != null
+        ) {
+          const updated: ConfessionMeta = {
+            ...record.meta,
+            replyToken: null,
+          };
+          await services.helpers.moduleData.set(
+            guildId,
+            ModuleName,
+            record.index.messageId,
+            MetaKey,
+            updated,
+          );
+          cleared += 1;
         }
 
         const replies = await services.helpers.moduleData.list<ReplyRecord>({
@@ -777,22 +791,15 @@ async function clearAuthorLinks(
         });
         await Promise.all(
           replies
-            .filter((entry) => {
-              const hasLink =
-                entry.value.replyToken != null || entry.value.authorId != null;
-              const matches =
-                (targetHash !== null &&
-                  entry.value.authorHash === targetHash) ||
-                entry.value.authorId === userId;
-              return matches && hasLink;
-            })
+            .filter(
+              (entry) =>
+                entry.value.authorHash === targetHash &&
+                entry.value.replyToken != null,
+            )
             .map(async (entry) => {
               const updated: ReplyRecord = {
                 ...entry.value,
                 replyToken: null,
-                ...(entry.value.authorId !== undefined
-                  ? { authorId: null }
-                  : {}),
               };
               await services.helpers.moduleData.set(
                 guildId,

@@ -231,11 +231,9 @@ export async function handleConfessSubmit(
     }
   }
 
-  const replyDmOptOut = await hasReplyDmOptOut(
-    services,
-    guildId,
-    interaction.user.id,
-  );
+  const replyDmOptOut = config.replyDm
+    ? await hasReplyDmOptOut(services, guildId, interaction.user.id)
+    : true;
   const meta = {
     number,
     channelId: channel.id,

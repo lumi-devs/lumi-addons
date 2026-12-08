@@ -18,6 +18,8 @@ import { getConfig } from "../../config.js";
 import {
   authorHashFor,
   type ConfessionRecord,
+  decryptAuthorId,
+  encryptAuthorId,
   getConfession,
   getReply,
   hasReplyDmOptOut,
@@ -117,9 +119,10 @@ export async function notifyReplyTarget(
     isOp: boolean;
   },
 ): Promise<void> {
-  const targetId = options.parent
-    ? options.parent.authorId
-    : options.record.meta.authorId;
+  const token = options.parent
+    ? options.parent.replyToken
+    : options.record.meta.replyToken;
+  const targetId = token ? decryptAuthorId(token) : null;
   if (!targetId || targetId === options.replierId) return;
   if (await hasReplyDmOptOut(services, guildId, targetId)) return;
 
@@ -152,7 +155,6 @@ export async function notifyReplyTarget(
   await user.send(cardCreateOptions(card)).catch((e) =>
     services.observability.logger.warn("reply DM failed", {
       guildId,
-      targetId,
       error: e,
     }),
   );
@@ -298,13 +300,17 @@ export async function handleReplySubmit(
     ? stableCdnUrl(sent.attachments.first()?.url ?? "") || null
     : null;
 
+  const replyDmOptOut = config.replyDm
+    ? await hasReplyDmOptOut(services, guildId, interaction.user.id)
+    : true;
+
   try {
     await saveReply(services, guildId, {
       path,
       number,
       parentPath,
       authorHash,
-      authorId: interaction.user.id,
+      replyToken: replyDmOptOut ? null : encryptAuthorId(interaction.user.id),
       text,
       imageUrl,
       isOp,

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { hashAuthor } from "../data.js";
+import { decryptAuthorId, encryptAuthorId, hashAuthor } from "../data.js";
 import { isReplyPath } from "../listeners/helpers.js";
 
 describe("hashAuthor", () => {
@@ -281,10 +281,39 @@ describe("kids counter key format", () => {
 describe("dm opt-out key format", () => {
   const DmOptPrefix = "dmopt:";
 
-  it("generates correct dm opt-out key", () => {
+  it("generates authorHash-keyed dm opt-out key without raw userId", () => {
+    const authorHash = hashAuthor("salt", "123456789012345678");
+    const key = `${DmOptPrefix}${authorHash}`;
+    expect(key).toBe(`dmopt:${authorHash}`);
+    expect(key).not.toContain("123456789012345678");
+  });
+});
+
+describe("replyToken encryption and decryption", () => {
+  it("round-trips a userId through encryptAuthorId and decryptAuthorId", () => {
     const userId = "123456789012345678";
-    const key = `${DmOptPrefix}${userId}`;
-    expect(key).toBe("dmopt:123456789012345678");
+    const token = encryptAuthorId(userId);
+    expect(token.startsWith("v1.")).toBe(true);
+    expect(token).not.toContain(userId);
+    expect(decryptAuthorId(token)).toBe(userId);
+  });
+
+  it("uses a fresh random IV on every encryption", () => {
+    const userId = "123456789012345678";
+    const token1 = encryptAuthorId(userId);
+    const token2 = encryptAuthorId(userId);
+    expect(token1).not.toBe(token2);
+    expect(decryptAuthorId(token1)).toBe(userId);
+    expect(decryptAuthorId(token2)).toBe(userId);
+  });
+
+  it("returns null for malformed or tampered tokens", () => {
+    const token = encryptAuthorId("123456789012345678");
+    const parts = token.split(".");
+    const tampered = `${parts[0]}.${parts[1]}.${parts[2]}.AAAA`;
+    expect(decryptAuthorId(tampered)).toBeNull();
+    expect(decryptAuthorId("")).toBeNull();
+    expect(decryptAuthorId("v2.a.b.c")).toBeNull();
   });
 });
 

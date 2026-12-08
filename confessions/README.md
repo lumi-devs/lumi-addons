@@ -9,26 +9,35 @@ main channel, including replying to replies.
 
 Each server gets one random 32-byte salt, stored in the module's durable data.
 Public-facing identity is never stored: confession and reply cards carry no
-author name, and the author hash saved for moderation is:
+author name, and the author hash saved for moderation is a keyed HMAC:
 
 ```
-SHA-256(salt + userId)
+HMAC-SHA256(pepper, salt + ":" + userId)
 ```
+
+The `pepper` is derived from `CONFESSIONS_PEPPER` (or `BOT_TOKEN` if
+`CONFESSIONS_PEPPER` is unset), which lives only in the bot's runtime
+environment—never in the database. Even if someone obtains the database (both
+the server `salt` and `authorHash`) alongside a list of Discord user IDs, they
+cannot recompute or verify who authored a confession or reply without the
+runtime secret.
 
 That irreversible hash exists solely so moderators can ban or unban the author
-of a numbered confession. It is used in moderation audits, which are only sent
-to the configured Moderation Log channel, never to public channels.
+of a numbered confession, mark replies by the original poster (**OP**), and
+key cooldowns and DM opt-outs. It is used in moderation audits, which are only
+sent to the configured Moderation Log channel, never to public channels.
 
-Raw user IDs are stored for two things only:
+**No raw user IDs are stored anywhere** in durable data or cache:
 
-1. delivering reply DM notifications, and
-2. remembering who asked to stop receiving those DMs.
+- **Reply DM notifications** use an AES-256-GCM encrypted `replyToken` (keyed
+  from the same runtime secret), stored on the confession or reply only when
+  **Reply DM Notifications** is enabled and the author has not opted out.
+- **Reply DM opt-outs** (`dmopt:<hash>`), **bans** (`ban:<hash>`), and
+  **cooldowns** are all keyed by `authorHash`, never by raw user ID.
 
-Both are erased by the module data-deletion request. Authors are otherwise not
-identifiable from public messages.
-
-Cooldowns are kept in the cache as expiring entries keyed by the author hash.
-Bans are stored as `ban:<hash>` records in durable data.
+> **Tip:** Set `CONFESSIONS_PEPPER` to a dedicated persistent 32+ byte secret in
+> your Lumi `.env` so rotating `BOT_TOKEN` does not invalidate existing author
+> hashes, bans, OP checks, or reply tokens.
 
 ## How it works
 
@@ -108,11 +117,13 @@ Stored per server:
 
 - the random salt and confession counter;
 - per confession: number, title, text, image URL, channel/message/thread IDs,
-  and the irreversible author hash;
+  the keyed `authorHash`, and an optional AES-256-GCM encrypted `replyToken`
+  (omitted when reply DMs are disabled or the author opted out);
 - per reply: hierarchical path (`1.1`, `1.1.1`), parent path, message/channel
-  IDs, text, image URL, and the irreversible author hash;
-- author user IDs for reply DM delivery, and per-user DM opt-out markers;
-- ban records keyed by author hash;
+  IDs, text, image URL, the keyed `authorHash`, and an optional encrypted
+  `replyToken`;
+- per-user DM opt-out markers keyed by `authorHash` (`dmopt:<hash>`);
+- ban records keyed by `authorHash` (`ban:<hash>`);
 - per confession and per reply report markers holding only a timestamp.
 
 Deleting a confession removes its metadata, number index, reply records, reply
@@ -120,12 +131,13 @@ counters, and its message and thread on a best-effort basis.
 
 ### GDPR limits
 
-Because identity is one-way hashed and confessions are keyed by message ID, it
-is not possible to look up a user's confessions from their user ID.
-`deleteUserData` computes the user's hash with the server's existing salt,
-deletes that hash's ban record and cooldown entry, clears the raw user ID links
-stored for reply DMs, and removes the DM opt-out preference. It cannot and does
-not remove the confessions themselves. This limitation is intentional: keeping
-no reversible link on hosted content is what makes the anonymity meaningful.
-`exportUserData` reports whether that user's hash is currently banned or on
-cooldown, never the hash itself.
+Because identity is one-way keyed-hashed and confessions are keyed by message
+ID, it is not possible to look up a user's confessions from their user ID.
+`deleteUserData` computes the user's `authorHash` with the server's existing
+salt and runtime pepper, deletes that hash's ban record, cooldown entry, and
+DM opt-out marker, and clears any encrypted `replyToken`s on confessions or
+replies matching that `authorHash`. It cannot and does not remove the
+confessions themselves. This limitation is intentional: keeping no reversible
+link on hosted content (once `replyToken`s are cleared) is what makes the
+anonymity meaningful. `exportUserData` reports whether that user's hash is
+currently banned or on cooldown, never the hash itself.

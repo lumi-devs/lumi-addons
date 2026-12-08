@@ -269,8 +269,12 @@ describe("isBanned and reply DM opt-out caching", () => {
     expect(mock.counts().moduleDataGetCalls).toBe(3);
   });
 
-  it("caches hasReplyDmOptOut and invalidates on setReplyDmOptOut", async () => {
-    const mock = createMockServices();
+  it("caches hasReplyDmOptOut and invalidates on setReplyDmOptOut using authorHash", async () => {
+    const mock = createMockServices({
+      initialData: { "guild-1:_:salt": "fixed-salt-for-dmopt" },
+    });
+
+    const expectedHash = await authorHashFor(mock.services, "guild-1", "user-1");
 
     expect(await hasReplyDmOptOut(mock.services, "guild-1", "user-1")).toBe(
       false,
@@ -278,21 +282,26 @@ describe("isBanned and reply DM opt-out caching", () => {
     expect(await hasReplyDmOptOut(mock.services, "guild-1", "user-1")).toBe(
       false,
     );
-    expect(mock.counts().moduleDataGetCalls).toBe(1);
+    // 1 salt read + 1 dmopt read (cached on second call)
+    expect(mock.counts().moduleDataGetCalls).toBe(2);
 
     await setReplyDmOptOut(mock.services, "guild-1", "user-1", true);
-    expect(mock.cacheDeletes).toContain("confessions:dmopt:guild-1:user-1");
+    expect(mock.cacheDeletes).toContain(
+      `confessions:dmopt:guild-1:${expectedHash}`,
+    );
+    expect(mock.store.has(`guild-1:_:dmopt:${expectedHash}`)).toBe(true);
+    expect(mock.store.has("guild-1:_:dmopt:user-1")).toBe(false);
 
     expect(await hasReplyDmOptOut(mock.services, "guild-1", "user-1")).toBe(
       true,
     );
-    expect(mock.counts().moduleDataGetCalls).toBe(2);
+    expect(mock.counts().moduleDataGetCalls).toBe(3);
 
     await setReplyDmOptOut(mock.services, "guild-1", "user-1", false);
     expect(await hasReplyDmOptOut(mock.services, "guild-1", "user-1")).toBe(
       false,
     );
-    expect(mock.counts().moduleDataGetCalls).toBe(3);
+    expect(mock.counts().moduleDataGetCalls).toBe(4);
   });
 });
 
