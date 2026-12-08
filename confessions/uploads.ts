@@ -20,31 +20,28 @@ export function stableCdnUrl(raw: string): string {
   }
 }
 
+interface ComponentNode {
+  readonly type?: number;
+  readonly items?: ReadonlyArray<{ readonly media?: { readonly url?: string } }>;
+  readonly components?: readonly ComponentNode[];
+}
+
+function findGalleryUrl(nodes: readonly ComponentNode[]): string | null {
+  for (const node of nodes) {
+    const url = node.type === 12 ? node.items?.[0]?.media?.url : undefined;
+    if (url) return url;
+    if (node.components) {
+      const nested = findGalleryUrl(node.components);
+      if (nested) return nested;
+    }
+  }
+  return null;
+}
+
 export function messageImageUrl(message: Message): string | null {
   const attached = message.attachments.first()?.url;
   if (attached) return attached;
-
-  const walk = (nodes: readonly unknown[]): string | null => {
-    for (const node of nodes) {
-      if (!node || typeof node !== "object") continue;
-      const record = node as {
-        type?: number;
-        items?: Array<{ media?: { url?: string } }>;
-        components?: readonly unknown[];
-      };
-      if (record.type === 12) {
-        const url = record.items?.[0]?.media?.url;
-        if (url) return url;
-      }
-      if (record.components) {
-        const found = walk(record.components);
-        if (found) return found;
-      }
-    }
-    return null;
-  };
-
-  return walk(message.components as readonly unknown[]);
+  return findGalleryUrl(message.components as readonly ComponentNode[]);
 }
 
 export function readUploadedImage(
