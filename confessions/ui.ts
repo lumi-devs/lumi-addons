@@ -171,7 +171,7 @@ export function replyCard(
     ? "Reply to Reply"
     : `Reply to Confession #${number}`;
   return isOp
-    ? makeCard("warning", `↩️ ${title}`, body, options)
+    ? makeCard("gold", `↩️ ${title}`, body, options)
     : makeInfoCard(`↩️ ${title}`, body, options);
 }
 
