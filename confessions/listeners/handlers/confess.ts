@@ -28,6 +28,7 @@ import {
 } from "../../ui.js";
 import {
   attachmentFromUpload,
+  messageImageUrl,
   readUploadedImage,
   stableCdnUrl,
 } from "../../uploads.js";
@@ -213,7 +214,7 @@ export async function handleConfessSubmit(
   }
 
   const imageUrl = attachment
-    ? stableCdnUrl(message.attachments.first()?.url ?? "") || null
+    ? stableCdnUrl(messageImageUrl(message) ?? upload?.url ?? "") || null
     : null;
 
   let threadId: string | null = null;

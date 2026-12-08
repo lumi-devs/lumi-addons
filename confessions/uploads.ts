@@ -1,4 +1,4 @@
-import { AttachmentBuilder, type ModalSubmitInteraction } from "discord.js";
+import { AttachmentBuilder, type Message, type ModalSubmitInteraction } from "discord.js";
 
 export interface UploadedImage {
   url: string;
@@ -18,6 +18,33 @@ export function stableCdnUrl(raw: string): string {
   } catch {
     return raw;
   }
+}
+
+export function messageImageUrl(message: Message): string | null {
+  const attached = message.attachments.first()?.url;
+  if (attached) return attached;
+
+  const walk = (nodes: readonly unknown[]): string | null => {
+    for (const node of nodes) {
+      if (!node || typeof node !== "object") continue;
+      const record = node as {
+        type?: number;
+        items?: Array<{ media?: { url?: string } }>;
+        components?: readonly unknown[];
+      };
+      if (record.type === 12) {
+        const url = record.items?.[0]?.media?.url;
+        if (url) return url;
+      }
+      if (record.components) {
+        const found = walk(record.components);
+        if (found) return found;
+      }
+    }
+    return null;
+  };
+
+  return walk(message.components as readonly unknown[]);
 }
 
 export function readUploadedImage(
