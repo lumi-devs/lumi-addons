@@ -6,7 +6,6 @@ import {
   makeInfoCard,
   makeSuccessCard,
   makeWarningCard,
-  noPingCard,
   row,
 } from "@lumi/ui";
 import {
@@ -49,19 +48,17 @@ export function panelCard(config: PromoterConfig, guildName: string): CardReply 
   lines.push("**How to qualify**", ...requirements(config));
   lines.push("Press the button below to check your current status.");
 
-  return noPingCard(
-    makeInfoCard("📣 Promoter", lines, {
-      actionRows: [
-        row(
-          createActionButton({
-            customId: `${ModuleName}:check`,
-            label: "Check my status",
-            emoji: "🔍",
-          }),
-        ),
-      ],
-    }),
-  );
+  return makeInfoCard("📣 Promoter", lines, {
+    actionRows: [
+      row(
+        createActionButton({
+          customId: `${ModuleName}:check`,
+          label: "Check my status",
+          emoji: "🔍",
+        }),
+      ),
+    ],
+  });
 }
 
 export function statsCard(stats: PromoterStats): CardReply {
@@ -133,12 +130,10 @@ export function logGrantCard(
   reason: string,
   avatarUrl: string | null,
 ): CardReply {
-  return noPingCard(
-    makeInfoCard(
-      "📣 Promoter Role Granted",
-      [`<@${userId}> is now promoting the server.`, `**Signal**\n${reason}`],
-      avatarUrl ? { thumbnailUrl: avatarUrl } : undefined,
-    ),
+  return makeInfoCard(
+    "📣 Promoter Role Granted",
+    [`<@${userId}> is now promoting the server.`, `**Signal**\n${reason}`],
+    avatarUrl ? { thumbnailUrl: avatarUrl } : undefined,
   );
 }
 
@@ -147,14 +142,12 @@ export function logRevokeCard(
   reason: string,
   avatarUrl: string | null,
 ): CardReply {
-  return noPingCard(
-    makeInfoCard(
-      "📣 Promoter Role Removed",
-      [
-        `<@${userId}> stopped promoting the server.`,
-        `**Previous signal**\n${reason}`,
-      ],
-      avatarUrl ? { thumbnailUrl: avatarUrl } : undefined,
-    ),
+  return makeInfoCard(
+    "📣 Promoter Role Removed",
+    [
+      `<@${userId}> stopped promoting the server.`,
+      `**Previous signal**\n${reason}`,
+    ],
+    avatarUrl ? { thumbnailUrl: avatarUrl } : undefined,
   );
 }

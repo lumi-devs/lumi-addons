@@ -1,5 +1,5 @@
 {
-  "apiVersion": 2,
+  "apiVersion": 3,
   "name": "booster-roles",
   "displayName": "Booster Roles",
   "emoji": "🎨",
@@ -82,6 +82,5 @@
   ],
   "requirements": [],
   "conflicts": [],
-  "capabilities": [],
   "endUserDataStatement": "Stores booster role ownership, shared member IDs, creation time, and grace deadlines per guild, plus a per-user role index and moderator blacklist entries. Data is deleted when a role is removed or a GDPR deletion request is processed."
 }

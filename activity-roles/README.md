@@ -2,6 +2,10 @@
 
 Presence-based role automation for Lumi. Activity Roles grants a role while a member's Discord presence matches a rule and removes it when no rule matches anymore. Revocation is additive-only: the add-on only removes roles it granted itself, so manually assigned roles are never stripped.
 
+## Compatibility
+
+Requires Lumi with add-on API v3 (`apiVersion: 3`).
+
 ## Features
 
 - Activity types: Playing, Streaming, Listening, Watching, Custom status, and Competing.
@@ -32,7 +36,7 @@ All subcommands require the `mod.*` permit.
 
 ## Privacy
 
-- Stores one record per member and server containing only the role IDs this add-on granted, keyed by user ID so they can be revoked safely.
+- Stores one guild-scoped record per member (`granted:<userId>`) containing only the role IDs this add-on granted, so they can be revoked safely.
 - Stores guild-scoped rules (activity type, match text, role ID).
 - Does not store message content or activity history.
-- GDPR deletion removes the member's granted record across servers along with any other record keyed to that user.
+- GDPR deletion removes the member's granted record for the server.

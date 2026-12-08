@@ -1,5 +1,5 @@
 {
-  "apiVersion": 2,
+  "apiVersion": 3,
   "name": "thread-cleaner",
   "displayName": "Thread Cleaner",
   "emoji": "🧹",
@@ -31,11 +31,13 @@
       "type": "select",
       "description": "Archive the thread, or lock it before archiving.",
       "default": "archive",
-      "choices": ["archive", "lock"]
+      "choices": [
+        "archive",
+        "lock"
+      ]
     }
   ],
   "requirements": [],
   "conflicts": [],
-  "capabilities": [],
   "endUserDataStatement": "Stores thread IDs, parent channel IDs, inactivity deadlines, and the configured cleanup action. No personal end-user data is collected."
 }

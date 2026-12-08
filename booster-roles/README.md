@@ -2,6 +2,10 @@
 
 Give server boosters a personal role they control. Owners can rename it, recolour it, share it with a few members, and delete it from an ephemeral panel. Roles are cleaned up automatically after a grace period when an owner stops qualifying.
 
+## Compatibility
+
+Requires Lumi with add-on API v3 (`apiVersion: 3`).
+
 ## How it works
 
 - Eligibility is native server boosting **or** any configured qualifying role. Blacklisted members are denied.
@@ -50,7 +54,7 @@ All error and denial responses are ephemeral. Panels embed the invoking user ID 
 
 ## Privacy
 
-Stored data per guild:
+Stored data per guild, in the guild scope under `role:<roleId>` and `blacklist:<userId>`, plus a per-member index in the member scope:
 
 - One record per custom role: role ID, owner ID, shared member IDs, creation time, and grace deadline.
 - One per-user index: role IDs the member owns or has been shared.

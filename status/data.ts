@@ -2,7 +2,6 @@ import type { ModuleServices } from "@lumi/module-kit";
 import { type ControllerCandidate, pickController } from "./logic.js";
 
 export const ModuleName = "status";
-export const TargetId = "_";
 export const EntriesKey = "entries";
 export const StateKey = "state";
 
@@ -80,12 +79,7 @@ export async function getEntries(
   guildId: string,
 ): Promise<StatusEntry[]> {
   const load = async (): Promise<StatusEntry[]> =>
-    (await services.helpers.moduleData.get<StatusEntry[]>(
-      guildId,
-      ModuleName,
-      TargetId,
-      EntriesKey,
-    )) ?? [];
+    (await services.data.guild(guildId).get<StatusEntry[]>(EntriesKey)) ?? [];
 
   if (!services.cache) return load();
   return (
@@ -102,13 +96,7 @@ export async function saveEntries(
   guildId: string,
   entries: readonly StatusEntry[],
 ): Promise<void> {
-  await services.helpers.moduleData.set(
-    guildId,
-    ModuleName,
-    TargetId,
-    EntriesKey,
-    entries,
-  );
+  await services.data.guild(guildId).set(EntriesKey, entries);
   await services.cache?.delete(entriesCacheKey(guildId));
 }
 
@@ -117,12 +105,8 @@ export async function getState(
   guildId: string,
 ): Promise<RotationState> {
   const load = async (): Promise<RotationState> =>
-    (await services.helpers.moduleData.get<RotationState>(
-      guildId,
-      ModuleName,
-      TargetId,
-      StateKey,
-    )) ?? defaultState();
+    (await services.data.guild(guildId).get<RotationState>(StateKey)) ??
+    defaultState();
 
   if (!services.cache) return load();
   return (
@@ -139,13 +123,7 @@ export async function saveState(
   guildId: string,
   state: RotationState,
 ): Promise<void> {
-  await services.helpers.moduleData.set(
-    guildId,
-    ModuleName,
-    TargetId,
-    StateKey,
-    state,
-  );
+  await services.data.guild(guildId).set(StateKey, state);
   await services.cache?.delete(stateCacheKey(guildId), ControllerCacheKey);
 }
 
@@ -153,15 +131,15 @@ export async function getActiveController(
   services: ModuleServices,
 ): Promise<ControllerCandidate | null> {
   const load = async (): Promise<CachedController> => {
-    const rows = await services.helpers.moduleData.list<RotationState>({
-      moduleName: ModuleName,
-      targetId: TargetId,
-      key: StateKey,
-    });
-    const controller = pickController(
-      rows.filter((row) => services.modules.isEnabled(row.guildId, ModuleName)),
-    );
-    return { controller };
+    const rows: Array<{ guildId: string; value: RotationState }> = [];
+    for (const guildId of services.client.guilds.cache.keys()) {
+      if (!services.modules.isEnabled(guildId, ModuleName)) continue;
+      const state = await services.data
+        .guild(guildId)
+        .get<RotationState>(StateKey);
+      if (state) rows.push({ guildId, value: state });
+    }
+    return { controller: pickController(rows) };
   };
 
   const cached = services.cache

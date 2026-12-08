@@ -6,12 +6,12 @@ import { ephemeralCard, makeErrorCard } from "@lumi/ui";
 import { MessageFlags, SlashCommandBuilder } from "discord.js";
 import {
   getConfig,
-  ModuleName,
   parseRouletteChoice,
   resolveRoulette,
   spinRoulette,
   validateBet,
 } from "../data.js";
+import { economyLedger } from "../economy.js";
 import { rouletteHelpCard, rouletteResultCard } from "../ui.js";
 
 export const rouletteCommand: CommandDefinition = {
@@ -34,11 +34,11 @@ export const rouletteCommand: CommandDefinition = {
     ),
   guildOnly: true,
   async execute(interaction, services) {
-    const guildId = requireGuildId(interaction);
-    if (!services.modules.isEnabled(guildId, ModuleName)) {
+    const guildId = requireGuildId(interaction.guildId);
+    if (!guildId) {
       await interaction.reply(
         ephemeralCard(
-          makeErrorCard("Module Disabled", "Economy Games is disabled here."),
+          makeErrorCard("Server Only", "Roulette only works inside a server."),
         ),
       );
       return;
@@ -80,14 +80,10 @@ export const rouletteCommand: CommandDefinition = {
 
     const userId = interaction.user.id;
     const wager = BigInt(bet);
-    const paid = await services.helpers.economy.debit(
-      guildId,
-      userId,
-      wager,
-      {
-        ledger: { type: "roulette_bet", description: `Roulette ${choice.label}` },
-      },
-    );
+    const ledger = economyLedger(services);
+    const paid = await ledger.debit(guildId, userId, wager, {
+      ledger: { type: "roulette_bet", description: `Roulette ${choice.label}` },
+    });
     if (!paid) {
       await interaction.editReply(
         ephemeralCard(
@@ -103,7 +99,7 @@ export const rouletteCommand: CommandDefinition = {
     const landed = spinRoulette();
     const result = resolveRoulette(wager, choice, landed);
     if (result.payout > 0n) {
-      await services.helpers.economy.credit(guildId, userId, result.payout, {
+      await ledger.credit(guildId, userId, result.payout, {
         ledger: {
           type: "roulette_payout",
           description: `Roulette ${choice.label}`,

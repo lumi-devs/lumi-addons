@@ -23,6 +23,7 @@ import {
   rollCrime,
   setJail,
 } from "../data.js";
+import { economyLedger } from "../economy.js";
 import { crimeOutcomeCard, crimePickerCard } from "../ui.js";
 
 export async function runCrimeAttempt(
@@ -76,7 +77,7 @@ export async function runCrimeAttempt(
 
   const outcome = rollCrime(tier);
   if (outcome.success) {
-    await services.helpers.economy.credit(guildId, userId, outcome.payout, {
+    await economyLedger(services).credit(guildId, userId, outcome.payout, {
       ledger: { type: "crime_payout", description: tier.label },
     });
     await interaction.editReply(
@@ -118,11 +119,11 @@ export const crimeCommand: CommandDefinition = {
     ),
   guildOnly: true,
   async execute(interaction, services) {
-    const guildId = requireGuildId(interaction);
-    if (!services.modules.isEnabled(guildId, ModuleName)) {
+    const guildId = requireGuildId(interaction.guildId);
+    if (!guildId) {
       await interaction.reply(
         ephemeralCard(
-          makeErrorCard("Module Disabled", "Economy Games is disabled here."),
+          makeErrorCard("Server Only", "Crime only works inside a server."),
         ),
       );
       return;

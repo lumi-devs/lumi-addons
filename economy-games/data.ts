@@ -1,14 +1,14 @@
 import { randomInt } from "node:crypto";
+import { defineConfig } from "@lumi/addon-kit";
 import type { ModuleServices } from "@lumi/module-kit";
 import {
   type CooldownClaimResult,
   canManageRole,
   claimCooldown as claimKitCooldown,
-  readTypedConfig,
-  tryKeyLock,
 } from "@lumi/module-kit";
 import type { Guild, GuildMember, Role } from "discord.js";
 import { z } from "zod";
+import { economyLedger } from "./economy.js";
 
 export const ModuleName = "economy-games";
 export const ConfigKey = "economy-games-config";
@@ -17,7 +17,6 @@ export const JailKey = "jail";
 export const InventoryPrefix = "inventory:";
 export const StockPrefix = "stock:";
 export const BlackjackExpiryMs = 5 * 60 * 1000;
-const BlackjackRecordTtlMs = 60 * 60 * 1000;
 export const LockTtlMs = 15_000;
 
 export const ConfigSchema = z.object({
@@ -38,19 +37,13 @@ export const ConfigSchema = z.object({
 
 export type EconomyGamesConfig = z.infer<typeof ConfigSchema>;
 
-const DefaultConfig: EconomyGamesConfig = ConfigSchema.parse({});
+const Config = defineConfig({ key: ConfigKey, schema: ConfigSchema });
 
 export async function getConfig(
   services: ModuleServices,
   guildId: string,
 ): Promise<EconomyGamesConfig> {
-  const config = await readTypedConfig(
-    services,
-    ConfigSchema,
-    ConfigKey,
-    guildId,
-    { fallback: DefaultConfig },
-  );
+  const config = await Config.get(services, guildId);
   return {
     ...config,
     blackjackMax: Math.max(config.blackjackMin, config.blackjackMax),
@@ -85,21 +78,6 @@ export function userLockKey(
   return `${ModuleName}:lock:${kind}:${guildId}:${userId}`;
 }
 
-export async function withLock<T>(
-  services: ModuleServices,
-  key: string,
-  ttlMs: number,
-  task: () => Promise<T>,
-): Promise<T | null> {
-  const release = await tryKeyLock(services, key, ttlMs);
-  if (!release) return null;
-  try {
-    return await task();
-  } finally {
-    await release().catch(() => undefined);
-  }
-}
-
 export async function claimCooldown(
   services: ModuleServices,
   guildId: string,
@@ -122,12 +100,7 @@ export async function getActiveJail(
   userId: string,
   now = Date.now(),
 ): Promise<JailRecord | null> {
-  const raw = await services.helpers.moduleData.get<unknown>(
-    guildId,
-    ModuleName,
-    userId,
-    JailKey,
-  );
+  const raw = await services.data.member(guildId, userId).get<unknown>(JailKey);
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
   const record = raw as Record<string, unknown>;
   const expiresAt = record.expiresAt;
@@ -150,24 +123,13 @@ export async function setJail(
   reason: string,
 ): Promise<number> {
   const ms = Math.max(0, Math.floor(minutes * 60_000));
+  const scope = services.data.member(guildId, userId);
   if (ms <= 0) {
-    await services.helpers.moduleData.delete(
-      guildId,
-      ModuleName,
-      userId,
-      JailKey,
-    );
+    await scope.delete(JailKey);
     return Date.now();
   }
   const expiresAt = Date.now() + ms;
-  await services.helpers.moduleData.set(
-    guildId,
-    ModuleName,
-    userId,
-    JailKey,
-    { expiresAt, reason },
-    { ttlMs: ms },
-  );
+  await scope.set(JailKey, { expiresAt, reason }, { ttlMs: ms });
   return expiresAt;
 }
 
@@ -373,7 +335,7 @@ export async function settleBlackjack(
   let credited = 0n;
 
   if (outcome === "push") {
-    await services.helpers.economy.refund(guildId, userId, bet, {
+    await economyLedger(services).refund(guildId, userId, bet, {
       type: "blackjack_refund",
       description: "Blackjack push",
     });
@@ -381,7 +343,7 @@ export async function settleBlackjack(
   } else if (outcome === "playerBlackjack") {
     credited = naturalPayout(bet, config.blackjackPayout);
     if (credited > 0n) {
-      await services.helpers.economy.credit(guildId, userId, credited, {
+      await economyLedger(services).credit(guildId, userId, credited, {
         ledger: {
           type: "blackjack_payout",
           description: "Natural blackjack payout",
@@ -390,7 +352,7 @@ export async function settleBlackjack(
     }
   } else if (outcome === "playerWin" || outcome === "dealerBust") {
     credited = bet * 2n;
-    await services.helpers.economy.credit(guildId, userId, credited, {
+    await economyLedger(services).credit(guildId, userId, credited, {
       ledger: { type: "blackjack_payout", description: "Blackjack win" },
     });
   }
@@ -416,12 +378,9 @@ export async function getBlackjack(
   guildId: string,
   userId: string,
 ): Promise<BlackjackState | null> {
-  const raw = await services.helpers.moduleData.get<unknown>(
-    guildId,
-    ModuleName,
-    userId,
-    BlackjackKey,
-  );
+  const raw = await services.data
+    .member(guildId, userId)
+    .get<unknown>(BlackjackKey);
   return parseState(raw);
 }
 
@@ -430,12 +389,9 @@ export async function takeBlackjack(
   guildId: string,
   userId: string,
 ): Promise<BlackjackState | null> {
-  const raw = await services.helpers.moduleData.take<unknown>(
-    guildId,
-    ModuleName,
-    userId,
-    BlackjackKey,
-  );
+  const raw = await services.data
+    .member(guildId, userId)
+    .take<unknown>(BlackjackKey);
   return parseState(raw);
 }
 
@@ -444,61 +400,10 @@ export async function saveBlackjack(
   guildId: string,
   state: BlackjackState,
 ): Promise<void> {
-  const remaining = state.expiresAt - Date.now() + 60_000;
-  const ttlMs = Math.max(BlackjackRecordTtlMs, remaining);
-  await services.helpers.moduleData.set(
-    guildId,
-    ModuleName,
-    state.userId,
-    BlackjackKey,
-    state,
-    { ttlMs },
-  );
-}
-
-export async function sweepBlackjacks(
-  services: ModuleServices,
-): Promise<number> {
-  const entries = await services.helpers.moduleData.list<unknown>({
-    moduleName: ModuleName,
-    key: BlackjackKey,
-  });
-  let expired = 0;
-
-  for (const entry of entries) {
-    const state = parseState(entry.value);
-    if (!state) {
-      await services.helpers.moduleData
-        .take(entry.guildId, ModuleName, entry.targetId, BlackjackKey)
-        .catch(() => null);
-      continue;
-    }
-    if (state.expiresAt > Date.now()) continue;
-
-    try {
-      const taken = parseState(
-        await services.helpers.moduleData.take(
-          entry.guildId,
-          ModuleName,
-          entry.targetId,
-          BlackjackKey,
-        ),
-      );
-      if (!taken) continue;
-      if (taken.expiresAt > Date.now()) {
-        await saveBlackjack(services, entry.guildId, taken);
-        continue;
-      }
-      expired += 1;
-    } catch (error) {
-      services.observability.logger.warn("blackjack sweep failed", {
-        guildId: entry.guildId,
-        error,
-      });
-    }
-  }
-
-  return expired;
+  const ttlMs = Math.max(60_000, state.expiresAt - Date.now() + 60_000);
+  await services.data
+    .member(guildId, state.userId)
+    .set(BlackjackKey, state, { ttlMs });
 }
 
 export type RouletteBetKind =
@@ -845,14 +750,11 @@ export async function listSold(
   services: ModuleServices,
   guildId: string,
 ): Promise<Map<string, number>> {
-  const entries = await services.helpers.moduleData.list<unknown>({
-    guildId,
-    moduleName: ModuleName,
-    targetId: "_",
-    prefix: StockPrefix,
-  });
+  const page = await services.data
+    .guild(guildId)
+    .list<unknown>({ prefix: StockPrefix });
   const sold = new Map<string, number>();
-  for (const entry of entries) {
+  for (const entry of page.rows) {
     const value = entry.value;
     sold.set(
       entry.key.slice(StockPrefix.length),
@@ -869,12 +771,9 @@ export async function getSold(
   guildId: string,
   name: string,
 ): Promise<number> {
-  const value = await services.helpers.moduleData.get<unknown>(
-    guildId,
-    ModuleName,
-    "_",
-    stockKey(name),
-  );
+  const value = await services.data
+    .guild(guildId)
+    .get<unknown>(stockKey(name));
   return typeof value === "number" && Number.isFinite(value)
     ? Math.max(0, Math.trunc(value))
     : 0;
@@ -887,14 +786,9 @@ export async function reserveStock(
   stock: number | null,
 ): Promise<boolean> {
   if (stock === null) return true;
-  const { ok } = await services.helpers.moduleData.incrBounded(
-    guildId,
-    ModuleName,
-    "_",
-    stockKey(name),
-    1,
-    { max: stock },
-  );
+  const { ok } = await services.data
+    .guild(guildId)
+    .incrBounded(stockKey(name), 1, { max: stock });
   return ok;
 }
 
@@ -905,13 +799,9 @@ export async function releaseStock(
   stock: number | null,
 ): Promise<void> {
   if (stock === null) return;
-  await services.helpers.moduleData.incr(
-    guildId,
-    ModuleName,
-    "_",
-    stockKey(name),
-    -1,
-  );
+  await services.data
+    .guild(guildId)
+    .incrBounded(stockKey(name), -1, { min: 0 });
 }
 
 export async function addInventory(
@@ -921,13 +811,7 @@ export async function addInventory(
   name: string,
   delta: number,
 ): Promise<number> {
-  return services.helpers.moduleData.incr(
-    guildId,
-    ModuleName,
-    userId,
-    inventoryKey(name),
-    delta,
-  );
+  return services.data.member(guildId, userId).incr(inventoryKey(name), delta);
 }
 
 export async function consumeInventory(
@@ -936,14 +820,9 @@ export async function consumeInventory(
   userId: string,
   name: string,
 ): Promise<number> {
-  const { ok, value } = await services.helpers.moduleData.incrBounded(
-    guildId,
-    ModuleName,
-    userId,
-    inventoryKey(name),
-    -1,
-    { min: 0 },
-  );
+  const { ok, value } = await services.data
+    .member(guildId, userId)
+    .incrBounded(inventoryKey(name), -1, { min: 0 });
   return ok ? value : -1;
 }
 
@@ -953,12 +832,9 @@ export async function getInventoryCount(
   userId: string,
   name: string,
 ): Promise<number> {
-  const value = await services.helpers.moduleData.get<unknown>(
-    guildId,
-    ModuleName,
-    userId,
-    inventoryKey(name),
-  );
+  const value = await services.data
+    .member(guildId, userId)
+    .get<unknown>(inventoryKey(name));
   return typeof value === "number" && Number.isFinite(value) && value > 0
     ? Math.floor(value)
     : 0;
@@ -974,14 +850,11 @@ export async function listInventory(
   guildId: string,
   userId: string,
 ): Promise<InventoryEntry[]> {
-  const entries = await services.helpers.moduleData.list<unknown>({
-    guildId,
-    moduleName: ModuleName,
-    targetId: userId,
-    prefix: InventoryPrefix,
-  });
+  const page = await services.data
+    .member(guildId, userId)
+    .list<unknown>({ prefix: InventoryPrefix });
   const inventory: InventoryEntry[] = [];
-  for (const entry of entries) {
+  for (const entry of page.rows) {
     const value = entry.value;
     if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) {
       continue;

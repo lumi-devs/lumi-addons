@@ -101,3 +101,19 @@ export function matchRuleRoles(
     ...new Set(matchingRules(activities, rules).map((rule) => rule.roleId)),
   ];
 }
+
+export function presenceSignature(presence: {
+  status: string;
+  activities: readonly {
+    type: number;
+    name: string;
+    state?: string | null;
+    details?: string | null;
+  }[];
+}): string {
+  const activities = presence.activities.map(
+    (activity) =>
+      `${activity.type}:${activity.name}:${activity.state ?? ""}:${activity.details ?? ""}`,
+  );
+  return `${presence.status}|${activities.join("|")}`;
+}

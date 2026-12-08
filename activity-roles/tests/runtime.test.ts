@@ -1,6 +1,11 @@
 import { describe, expect, it } from "bun:test";
 import type { ModuleServices } from "@lumi/module-kit";
-import { ActivityType, type Guild, type GuildMember, PermissionFlagsBits } from "discord.js";
+import {
+  ActivityType,
+  type Guild,
+  type GuildMember,
+  PermissionFlagsBits,
+} from "discord.js";
 import {
   clearGranted,
   deleteRule,
@@ -13,6 +18,12 @@ import {
 } from "../data.js";
 import { reconcileMember, roleAvailability } from "../runtime.js";
 import { sweepGuild } from "../tasks/sweep.js";
+
+interface MockRow {
+  id: string;
+  key: string;
+  value: unknown;
+}
 
 function createMockCache() {
   const store = new Map<string, { value: unknown; expiresAt: number }>();
@@ -44,39 +55,118 @@ function createMockCache() {
       store.set(key, { value: loaded, expiresAt: Date.now() + effectiveTtl });
       return loaded;
     },
+    async set(key: string, value: unknown, ttlMs: number) {
+      store.set(key, { value, expiresAt: Date.now() + ttlMs });
+    },
     async delete(...keys: string[]) {
       for (const key of keys) {
         deleteCalls.push(key);
         store.delete(key);
       }
     },
+    namespace() {
+      return this;
+    },
+    close() {
+      store.clear();
+    },
   };
 }
 
 function createMockServices(overrides?: {
   distributed?: boolean;
-  moduleDataGet?: (targetId: string, key: string) => Promise<unknown>;
-  moduleDataList?: (args: {
-    after?: { guildId: string; targetId: string; key: string };
+  listPage?: (args: {
+    prefix?: string;
+    after?: string;
     limit?: number;
-  }) => Promise<Array<{ guildId: string; targetId: string; key: string; value: unknown }>>;
+  }) => Promise<{ rows: MockRow[]; hasMore: boolean }>;
 }) {
   const cache = createMockCache();
   const dataStore = new Map<string, unknown>();
-  const setCalls: Array<{ targetId: string; key: string; value: unknown }> = [];
-  const getCalls: Array<{ targetId: string; key: string }> = [];
-  const listCalls: Array<{ after?: unknown; limit?: number }> = [];
-  const deleteCalls: Array<{ targetId: string; key: string }> = [];
+  const setCalls: Array<{ key: string; value: unknown }> = [];
+  const getCalls: Array<{ key: string }> = [];
+  const listCalls: Array<{ after?: string; limit?: number }> = [];
+  const deleteCalls: Array<{ key: string }> = [];
   const locksTaken: string[] = [];
   const locksReleased: string[] = [];
-  const setNxCalls: string[] = [];
-  const cacheDelCalls: string[] = [];
 
-  const keyFor = (targetId: string, key: string) => `${targetId}:${key}`;
+  const accessor = {
+    async get<T>(key: string): Promise<T | null> {
+      getCalls.push({ key });
+      return (dataStore.get(key) ?? null) as T | null;
+    },
+    async set(key: string, value: unknown) {
+      setCalls.push({ key, value });
+      dataStore.set(key, value);
+    },
+    async delete(key: string) {
+      deleteCalls.push({ key });
+      return dataStore.delete(key);
+    },
+    async list<T>(
+      args?: { prefix?: string; limit?: number; after?: string },
+    ): Promise<{ rows: Array<{ id: string; key: string; value: T }>; hasMore: boolean }> {
+      listCalls.push({ after: args?.after, limit: args?.limit });
+      if (overrides?.listPage) {
+        return (await overrides.listPage(args ?? {})) as {
+          rows: Array<{ id: string; key: string; value: T }>;
+          hasMore: boolean;
+        };
+      }
+      const all = [...dataStore.entries()]
+        .filter(([key]) => !args?.prefix || key.startsWith(args.prefix))
+        .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0));
+      const after = args?.after;
+      const remaining =
+        after === undefined ? all : all.filter(([key]) => key > after);
+      const limit = args?.limit ?? 1_000;
+      const page = remaining.slice(0, limit);
+      return {
+        hasMore: remaining.length > page.length,
+        rows: page.map(([key, value]) => ({
+          id: key,
+          key,
+          value: value as T,
+        })),
+      };
+    },
+    async clear() {
+      let count = 0;
+      for (const key of [...dataStore.keys()]) {
+        dataStore.delete(key);
+        count += 1;
+      }
+      return count;
+    },
+  };
 
   const services = {
     moduleName: ModuleName,
-    cache,
+    cache: cache as never,
+    data: {
+      guild: () => accessor,
+      member: () => accessor,
+      user: () => accessor,
+      channel: () => accessor,
+      role: () => accessor,
+      global: () => accessor,
+      custom: () => accessor,
+    },
+    locks: {
+      distributed: overrides?.distributed ?? false,
+      async takeLock(key: string) {
+        locksTaken.push(key);
+        return async () => {
+          locksReleased.push(key);
+        };
+      },
+      async setNx() {
+        return true;
+      },
+      async getString() {
+        return null;
+      },
+    },
     modules: {
       isEnabled: () => true,
     },
@@ -86,98 +176,6 @@ function createMockServices(overrides?: {
         info: () => undefined,
         error: () => undefined,
         debug: () => undefined,
-      },
-    },
-    helpers: {
-      cache: {
-        distributed: overrides?.distributed ?? false,
-        async takeLock(key: string) {
-          locksTaken.push(key);
-          return async () => {
-            locksReleased.push(key);
-          };
-        },
-        async setNx(key: string) {
-          setNxCalls.push(key);
-          return true;
-        },
-        async del(key: string) {
-          cacheDelCalls.push(key);
-        },
-      },
-      moduleData: {
-        async get<T>(
-          _guildId: string,
-          _moduleName: string,
-          targetId: string,
-          key: string,
-        ): Promise<T | null> {
-          getCalls.push({ targetId, key });
-          if (overrides?.moduleDataGet) {
-            return (await overrides.moduleDataGet(targetId, key)) as T | null;
-          }
-          return (dataStore.get(keyFor(targetId, key)) ?? null) as T | null;
-        },
-        async set(
-          _guildId: string,
-          _moduleName: string,
-          targetId: string,
-          key: string,
-          value: unknown,
-        ) {
-          setCalls.push({ targetId, key, value });
-          dataStore.set(keyFor(targetId, key), value);
-        },
-        async delete(
-          _guildId: string,
-          _moduleName: string,
-          targetId: string,
-          key: string,
-        ) {
-          deleteCalls.push({ targetId, key });
-          return dataStore.delete(keyFor(targetId, key)) ? 1 : 0;
-        },
-        async deleteTarget(
-          _guildId: string,
-          _moduleName: string,
-          targetId: string,
-        ) {
-          let count = 0;
-          for (const k of [...dataStore.keys()]) {
-            if (k.startsWith(`${targetId}:`)) {
-              dataStore.delete(k);
-              count++;
-            }
-          }
-          return count;
-        },
-        async list(args: {
-          guildId: string;
-          targetId?: string;
-          prefix?: string;
-          after?: { guildId: string; targetId: string; key: string };
-          limit?: number;
-        }) {
-          listCalls.push({ after: args.after, limit: args.limit });
-          if (overrides?.moduleDataList) {
-            return overrides.moduleDataList(args);
-          }
-          const entries: Array<{
-            guildId: string;
-            targetId: string;
-            key: string;
-            value: unknown;
-          }> = [];
-          for (const [k, value] of dataStore.entries()) {
-            const sep = k.indexOf(":");
-            const targetId = k.slice(0, sep);
-            const key = k.slice(sep + 1);
-            if (args.targetId && targetId !== args.targetId) continue;
-            if (args.prefix && !key.startsWith(args.prefix)) continue;
-            entries.push({ guildId: args.guildId, targetId, key, value });
-          }
-          return entries;
-        },
       },
     },
   } as unknown as ModuleServices;
@@ -192,12 +190,13 @@ function createMockServices(overrides?: {
     deleteCalls,
     locksTaken,
     locksReleased,
-    setNxCalls,
-    cacheDelCalls,
   };
 }
 
-function createMockGuild(roleIds: string[], opts?: { botPosition?: number; manageRoles?: boolean }) {
+function createMockGuild(
+  roleIds: string[],
+  opts?: { botPosition?: number; manageRoles?: boolean },
+) {
   const botPosition = opts?.botPosition ?? 10;
   const manageRoles = opts?.manageRoles ?? true;
 
@@ -240,7 +239,11 @@ function createMockGuild(roleIds: string[], opts?: { botPosition?: number; manag
   } as unknown as Guild;
 }
 
-function createMockMember(userId: string, initialRoles: string[] = [], onAdd?: (roleId: string) => Promise<void>) {
+function createMockMember(
+  userId: string,
+  initialRoles: string[] = [],
+  onAdd?: (roleId: string) => Promise<void>,
+) {
   const memberRoles = new Set(initialRoles);
   return {
     id: userId,
@@ -280,9 +283,16 @@ describe("activity-roles caching", () => {
     expect(listCalls).toHaveLength(1);
     expect(cache.getOrLoadCalls).toHaveLength(2);
 
-    const removed = await deleteRule(services, "guild-1", "Playing", "Minecraft");
+    const removed = await deleteRule(
+      services,
+      "guild-1",
+      "Playing",
+      "Minecraft",
+    );
     expect(removed).toBe(true);
-    expect(cache.deleteCalls.filter((k) => k === "activity-roles:rules:guild-1")).toHaveLength(2);
+    expect(
+      cache.deleteCalls.filter((k) => k === "activity-roles:rules:guild-1"),
+    ).toHaveLength(2);
 
     const third = await listRules(services, "guild-1");
     expect(third).toEqual([]);
@@ -301,7 +311,9 @@ describe("activity-roles caching", () => {
     expect(cache.getOrLoadCalls[0]?.options?.negativeTtlMs).toBeGreaterThan(0);
 
     await setGranted(services, "guild-1", "user-1", ["role-1"]);
-    expect(cache.deleteCalls).toContain("activity-roles:granted:guild-1:user-1");
+    expect(cache.deleteCalls).toContain(
+      "activity-roles:granted:guild-1:user-1",
+    );
 
     const third = await getGranted(services, "guild-1", "user-1");
     expect(third).toEqual(["role-1"]);
@@ -314,39 +326,35 @@ describe("activity-roles caching", () => {
   });
 
   it("paginates listGrantedTargets with after cursor beyond one page", async () => {
-    const page1 = Array.from({ length: 1_000 }, (_, i) => ({
-      guildId: "guild-1",
-      targetId: `user-${i}`,
-      key: "granted",
+    const page1: MockRow[] = Array.from({ length: 1_000 }, (_, i) => ({
+      id: `granted:user-${i}`,
+      key: `granted:user-${i}`,
       value: { roleIds: ["role-1"] },
     }));
-    const page2 = [
+    const page2: MockRow[] = [
       {
-        guildId: "guild-1",
-        targetId: "user-1000",
-        key: "granted",
+        id: "granted:user-1000",
+        key: "granted:user-1000",
         value: { roleIds: ["role-1"] },
       },
       {
-        guildId: "guild-1",
-        targetId: "user-1001",
-        key: "granted",
+        id: "granted:user-1001",
+        key: "granted:user-1001",
         value: { roleIds: ["role-1"] },
       },
     ];
 
     const { services, listCalls } = createMockServices({
-      moduleDataList: async ({ after }) => (!after ? page1 : page2),
+      listPage: async ({ after }) =>
+        after === undefined
+          ? { rows: page1, hasMore: true }
+          : { rows: page2, hasMore: false },
     });
 
     const targets = await listGrantedTargets(services, "guild-1");
     expect(targets).toHaveLength(1_002);
     expect(listCalls).toHaveLength(2);
-    expect(listCalls[1]?.after).toEqual({
-      guildId: "guild-1",
-      targetId: "user-999",
-      key: "granted",
-    });
+    expect(listCalls[1]?.after).toBe("granted:user-999");
   });
 });
 
@@ -374,16 +382,30 @@ describe("activity-roles runtime", () => {
     const member = createMockMember("user-1");
 
     const outcome = await reconcileMember(services, guild, member, [
-      { name: "Minecraft", type: ActivityType.Playing, state: null, details: null },
-      { name: "Spotify", type: ActivityType.Listening, state: null, details: null },
-      { name: "Custom", type: ActivityType.Custom, state: "online", details: null },
+      {
+        name: "Minecraft",
+        type: ActivityType.Playing,
+        state: null,
+        details: null,
+      },
+      {
+        name: "Spotify",
+        type: ActivityType.Listening,
+        state: null,
+        details: null,
+      },
+      {
+        name: "Custom",
+        type: ActivityType.Custom,
+        state: "online",
+        details: null,
+      },
     ]);
 
     expect(outcome.added).toEqual(["role-1", "role-2", "role-3"]);
     expect(setCalls).toHaveLength(1);
     expect(setCalls[0]).toEqual({
-      targetId: "user-1",
-      key: "granted",
+      key: "granted:user-1",
       value: { roleIds: ["role-1", "role-2", "role-3"] },
     });
   });
@@ -417,13 +439,28 @@ describe("activity-roles runtime", () => {
     });
 
     const p1 = reconcileMember(services, guild, member, [
-      { name: "Minecraft", type: ActivityType.Playing, state: null, details: null },
+      {
+        name: "Minecraft",
+        type: ActivityType.Playing,
+        state: null,
+        details: null,
+      },
     ]);
     const p2 = reconcileMember(services, guild, member, [
-      { name: "Minecraft", type: ActivityType.Playing, state: null, details: null },
+      {
+        name: "Minecraft",
+        type: ActivityType.Playing,
+        state: null,
+        details: null,
+      },
     ]);
     const p3 = reconcileMember(services, guild, member, [
-      { name: "Valorant", type: ActivityType.Playing, state: null, details: null },
+      {
+        name: "Valorant",
+        type: ActivityType.Playing,
+        state: null,
+        details: null,
+      },
     ]);
 
     // Allow p1 to finish; p2 and p3 should coalesce into a single run with p3's activities
@@ -442,7 +479,10 @@ describe("activity-roles runtime", () => {
   });
 
   it("uses canManageRole in roleAvailability", () => {
-    const guild = createMockGuild(["role-1"], { botPosition: 5, manageRoles: false });
+    const guild = createMockGuild(["role-1"], {
+      botPosition: 5,
+      manageRoles: false,
+    });
     expect(roleAvailability(guild, "missing")).toEqual({
       ok: false,
       missing: true,
@@ -467,7 +507,9 @@ describe("activity-roles sweep", () => {
     });
 
     const guild = createMockGuild(["role-1"]);
-    (guild.members as unknown as { fetch: () => Promise<never> }).fetch = async () => {
+    (
+      guild.members as unknown as { fetch: () => Promise<never> }
+    ).fetch = async () => {
       throw new Error("boom");
     };
 

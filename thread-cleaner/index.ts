@@ -1,4 +1,4 @@
-import { defineModule, type ModuleDefinition } from "@lumi/module-kit";
+import { type AddonDefinition, defineAddon } from "@lumi/addon-kit";
 import { ConfigSchema } from "./config.js";
 import { ModuleName } from "./constants.js";
 import { messageCreateListener } from "./listeners/message-create.js";
@@ -6,7 +6,7 @@ import { threadCreateListener } from "./listeners/thread-create.js";
 import { threadDeleteListener } from "./listeners/thread-delete.js";
 import { cleanupTask } from "./tasks/cleanup.js";
 
-const threadCleanerModule: ModuleDefinition = defineModule({
+const threadCleanerModule: AddonDefinition = defineAddon({
   name: ModuleName,
   displayName: "Thread Cleaner",
   emoji: "🧹",

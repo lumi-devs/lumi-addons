@@ -5,13 +5,15 @@ import {
   withKeyLock,
   withTryKeyLock,
 } from "@lumi/module-kit";
-import { ModuleName, StateKey } from "../constants.js";
+import { ModuleName } from "../constants.js";
 import {
   deleteThreadState,
   readThreadState,
   type ThreadState,
   ThreadStateSchema,
   threadLockKey,
+  threadScope,
+  writeThreadState,
 } from "../state.js";
 
 const ScanLimit = 5_000;
@@ -29,7 +31,7 @@ async function processThread(
       const current = await readThreadState(services, guildId, threadId);
       if (!current || current.dueAt > Date.now()) return;
 
-      const cached = services.client.channels.cache?.get(threadId);
+      const cached = services.client.channels.cache.get(threadId);
       if (cached) {
         if (!cached.isThread() || cached.archived) {
           await deleteThreadState(services, guildId, threadId);
@@ -62,12 +64,10 @@ async function processThread(
 
       const current = await readThreadState(services, guildId, threadId);
       if (!current) return;
-      await services.helpers.moduleData
-        .set(guildId, ModuleName, threadId, StateKey, {
-          ...current,
-          dueAt: Date.now() + RetryDelayMs,
-        } satisfies ThreadState)
-        .catch(() => undefined);
+      await writeThreadState(services, guildId, threadId, {
+        ...current,
+        dueAt: Date.now() + RetryDelayMs,
+      } satisfies ThreadState).catch(() => undefined);
     }
   });
 }
@@ -79,50 +79,36 @@ async function cleanupGuild(
   now: number,
 ): Promise<number> {
   let work = 0;
-  let cursor: { guildId: string; targetId: string; key: string } | null = null;
-  let done = false;
+  let cursor: string | undefined;
+  const scope = threadScope(services, guildId);
 
-  while (work < budget && !done) {
+  while (work < budget) {
     if (!services.modules.isEnabled(guildId, ModuleName)) break;
 
-    const entries: Array<{
-      guildId: string;
-      targetId: string;
-      key: string;
-      value: unknown;
-    }> = await services.helpers.moduleData.list<unknown>({
-      guildId,
-      moduleName: ModuleName,
-      key: StateKey,
-      ...(cursor ? { after: cursor } : {}),
+    const page = await scope.list<unknown>({
       limit: ScanLimit,
+      ...(cursor !== undefined ? { after: cursor } : {}),
     });
-    const last = entries.at(-1);
-    if (last) {
-      cursor = {
-        guildId: last.guildId,
-        targetId: last.targetId,
-        key: last.key,
-      };
-    }
-    done = entries.length < ScanLimit;
+    cursor = page.rows.at(-1)?.id;
 
-    for (const entry of entries) {
+    for (const entry of page.rows) {
       if (work >= budget) break;
       if (!services.modules.isEnabled(guildId, ModuleName)) return work;
 
       const parsed = ThreadStateSchema.safeParse(entry.value);
       if (!parsed.success) {
         work += 1;
-        await deleteThreadState(services, entry.guildId, entry.targetId);
+        await deleteThreadState(services, guildId, entry.key);
         continue;
       }
 
       if (parsed.data.dueAt > now) continue;
 
       work += 1;
-      await processThread(services, entry.guildId, entry.targetId);
+      await processThread(services, guildId, entry.key);
     }
+
+    if (!page.hasMore || cursor === undefined) break;
   }
 
   return work;

@@ -1,7 +1,9 @@
 import { describe, expect, it } from "bun:test";
+import type { ScopedDataAccessor } from "@lumi/module-kit";
 import { createMockModuleServices } from "@lumi/module-kit/testing";
 import { type Guild, PermissionFlagsBits, type Role } from "discord.js";
 import {
+  ConfigKey,
   ConfigSchema,
   ModuleName,
   readConfig,
@@ -10,51 +12,48 @@ import {
 import {
   type BlockRecord,
   getBlock,
-  mentionsKey,
+  mentionCounterKey,
   recordRoleMentions,
   utcDayKey,
 } from "../data.js";
+import { migrateLegacyBlocks } from "../migration.js";
 import { applyBlock, restoreBlock } from "../protection.js";
 
-function createMockServices(options: {
+interface MockOptions {
   config?: unknown;
   configError?: Error;
-  withCache?: boolean;
-} = {}) {
+}
+
+async function createMockServices(options: MockOptions = {}) {
   const cacheOptionsLog: Array<{ key: string; negativeTtlMs?: number }> = [];
-  const incrOptionsLog: Array<{
-    roleId: string;
-    ttlMs?: number;
-  }> = [];
-  let storedConfig: unknown = options.config ?? {};
+  const incrOptionsLog: Array<{ key: string; ttlMs?: number }> = [];
   let configReads = 0;
   let dataGetCalls = 0;
   let dataSetCalls = 0;
   let dataIncrCalls = 0;
   let lockCalls = 0;
 
-  const services = createMockModuleServices({
-    moduleName: ModuleName,
-    ...(options.withCache === false ? { cache: undefined } : {}),
-    moduleConfig: {
-      read: async () => {
-        configReads += 1;
-        if (options.configError) throw options.configError;
-        return storedConfig;
-      },
-      save: async (
-        _guildId: string,
-        _moduleName: string,
-        _key: string,
-        value: unknown,
-      ) => {
-        storedConfig = value;
-      },
-    },
-  });
+  const services = createMockModuleServices({ moduleName: ModuleName });
 
-  if (services.cache) {
-    const baseGetOrLoad = services.cache.getOrLoad.bind(services.cache);
+  if (options.config !== undefined) {
+    await services.config.set("guild-1", ConfigKey, options.config);
+  }
+
+  const baseGet = services.config.get.bind(services.config);
+  services.config.get = async (guildId, key) => {
+    configReads += 1;
+    if (options.configError) throw options.configError;
+    return baseGet(guildId, key);
+  };
+
+  const baseTakeLock = services.locks.takeLock.bind(services.locks);
+  services.locks.takeLock = async (key, ttlMs) => {
+    lockCalls += 1;
+    return baseTakeLock(key, ttlMs);
+  };
+
+  const baseGetOrLoad = services.cache?.getOrLoad.bind(services.cache);
+  if (services.cache && baseGetOrLoad) {
     services.cache.getOrLoad = (async (
       key: string,
       ttlMs: number,
@@ -71,60 +70,41 @@ function createMockServices(options: {
     }) as typeof services.cache.getOrLoad;
   }
 
-  const baseTakeLock = services.helpers.cache.takeLock.bind(
-    services.helpers.cache,
-  );
-  services.helpers.cache.takeLock = (async (key: string, ttlMs: number) => {
-    lockCalls += 1;
-    return baseTakeLock(key, ttlMs);
-  }) as typeof services.helpers.cache.takeLock;
-
-  const baseGet = services.helpers.moduleData.get.bind(
-    services.helpers.moduleData,
-  );
-  services.helpers.moduleData.get = (async <T>(
-    guildId: string,
-    moduleName: string,
-    targetId: string,
-    key: string,
-  ): Promise<T | null> => {
-    dataGetCalls += 1;
-    return baseGet<T>(guildId, moduleName, targetId, key);
-  }) as typeof services.helpers.moduleData.get;
-
-  const baseSet = services.helpers.moduleData.set.bind(
-    services.helpers.moduleData,
-  );
-  services.helpers.moduleData.set = (async <T>(
-    guildId: string,
-    moduleName: string,
-    targetId: string,
-    key: string,
-    value: T,
-    opts?: { ttlMs?: number },
-  ) => {
-    dataSetCalls += 1;
-    return baseSet(guildId, moduleName, targetId, key, value, opts);
-  }) as typeof services.helpers.moduleData.set;
-
-  const baseIncr = services.helpers.moduleData.incr.bind(
-    services.helpers.moduleData,
-  );
-  services.helpers.moduleData.incr = (async (
-    guildId: string,
-    moduleName: string,
-    targetId: string,
-    key: string,
-    delta = 1,
-    opts?: { ttlMs?: number },
-  ) => {
-    dataIncrCalls += 1;
-    incrOptionsLog.push({
-      roleId: targetId,
-      ...(opts?.ttlMs !== undefined ? { ttlMs: opts.ttlMs } : {}),
-    });
-    return baseIncr(guildId, moduleName, targetId, key, delta, opts);
-  }) as typeof services.helpers.moduleData.incr;
+  const data = services.data;
+  const instrument = (accessor: ScopedDataAccessor): ScopedDataAccessor => ({
+    ...accessor,
+    async get<T>(key: string, defaultValue?: T): Promise<T | null> {
+      dataGetCalls += 1;
+      return accessor.get<T>(key, defaultValue);
+    },
+    async set<T>(
+      key: string,
+      value: T,
+      setOptions?: { ttlMs?: number },
+    ): Promise<void> {
+      dataSetCalls += 1;
+      return accessor.set(key, value, setOptions);
+    },
+    async incr(
+      key: string,
+      delta?: number,
+      incrOptions?: { ttlMs?: number },
+    ): Promise<number> {
+      dataIncrCalls += 1;
+      incrOptionsLog.push({
+        key,
+        ...(incrOptions?.ttlMs !== undefined
+          ? { ttlMs: incrOptions.ttlMs }
+          : {}),
+      });
+      return accessor.incr(key, delta, incrOptions);
+    },
+  });
+  services.data = {
+    ...data,
+    custom: (namespace: string, ...ids: string[]) =>
+      instrument(data.custom(namespace, ...ids)),
+  };
 
   return {
     services,
@@ -181,9 +161,10 @@ function makeFakeGuild(roleId = "role-1", mentionable = true) {
 }
 
 describe("recordRoleMentions", () => {
-  it("atomically increments deduplicated role counters via moduleData.incr without locking", async () => {
-    const { services, incrOptionsLog, getCounts } = createMockServices();
-    const key = mentionsKey(utcDayKey());
+  it("atomically increments deduplicated role counters with a 48h TTL and no locking", async () => {
+    const { services, incrOptionsLog, getCounts } =
+      await createMockServices();
+    const day = utcDayKey();
 
     await recordRoleMentions(services, "guild-1", [
       "role-1",
@@ -193,25 +174,19 @@ describe("recordRoleMentions", () => {
     await recordRoleMentions(services, "guild-1", ["role-1"]);
 
     expect(
-      await services.helpers.moduleData.get<number>(
-        "guild-1",
-        ModuleName,
-        "role-1",
-        key,
-      ),
+      await services.data
+        .custom("mentions", "guild-1")
+        .get<number>(mentionCounterKey(day, "role-1")),
     ).toBe(2);
     expect(
-      await services.helpers.moduleData.get<number>(
-        "guild-1",
-        ModuleName,
-        "role-2",
-        key,
-      ),
+      await services.data
+        .custom("mentions", "guild-1")
+        .get<number>(mentionCounterKey(day, "role-2")),
     ).toBe(1);
     expect(incrOptionsLog).toEqual([
-      { roleId: "role-1", ttlMs: 48 * 3600_000 },
-      { roleId: "role-2", ttlMs: 48 * 3600_000 },
-      { roleId: "role-1", ttlMs: 48 * 3600_000 },
+      { key: mentionCounterKey(day, "role-1"), ttlMs: 48 * 3600_000 },
+      { key: mentionCounterKey(day, "role-2"), ttlMs: 48 * 3600_000 },
+      { key: mentionCounterKey(day, "role-1"), ttlMs: 48 * 3600_000 },
     ]);
     expect(getCounts()).toMatchObject({
       dataIncrCalls: 3,
@@ -223,10 +198,9 @@ describe("recordRoleMentions", () => {
 });
 
 describe("readConfig", () => {
-  it("caches config reads and invalidates on saveConfig", async () => {
-    const { services, getCounts } = createMockServices({
+  it("round-trips config through saveConfig without serving stale values", async () => {
+    const { services, getCounts } = await createMockServices({
       config: { autoBlockMinutes: 30, analyticsEnabled: true },
-      withCache: true,
     });
 
     const first = await readConfig(services, "guild-1");
@@ -234,20 +208,19 @@ describe("readConfig", () => {
 
     expect(first.autoBlockMinutes).toBe(30);
     expect(second).toEqual(first);
-    expect(getCounts().configReads).toBe(1);
+    expect(getCounts().configReads).toBe(2);
 
     const updated = { ...first, autoBlockMinutes: 90 };
     expect(await saveConfig(services, "guild-1", updated)).toBe(true);
 
     const third = await readConfig(services, "guild-1");
     expect(third.autoBlockMinutes).toBe(90);
-    expect(getCounts().configReads).toBe(2);
+    expect(getCounts().configReads).toBe(3);
   });
 
-  it("falls back to defaults when moduleConfig.read fails", async () => {
-    const { services } = createMockServices({
+  it("falls back to defaults when the config read fails", async () => {
+    const { services } = await createMockServices({
       configError: new Error("db unavailable"),
-      withCache: true,
     });
 
     expect(await readConfig(services, "guild-1")).toEqual(
@@ -258,19 +231,23 @@ describe("readConfig", () => {
 
 describe("getBlock", () => {
   it("caches block hits and negative-caches misses, invalidating on applyBlock and restoreBlock", async () => {
-    const { services, cacheOptionsLog, getCounts } = createMockServices({
-      withCache: true,
-    });
+    const { services, cacheOptionsLog, getCounts } =
+      await createMockServices();
     const { guild, isMentionable } = makeFakeGuild("role-1", true);
 
-    // Negative caching on miss
     expect(await getBlock(services, "guild-1", "role-1")).toBeNull();
     expect(await getBlock(services, "guild-1", "role-1")).toBeNull();
     expect(getCounts().dataGetCalls).toBe(1);
     expect(cacheOptionsLog[0]?.negativeTtlMs).toBeGreaterThan(0);
 
-    // applyBlock writes block and invalidates cache
-    const applied = await applyBlock(services, guild, "role-1", 15, true, null);
+    const applied = await applyBlock(
+      services,
+      guild,
+      "role-1",
+      15,
+      true,
+      null,
+    );
     expect(applied.ok).toBe(true);
     expect(isMentionable()).toBe(false);
 
@@ -278,10 +255,9 @@ describe("getBlock", () => {
     const hit2 = await getBlock(services, "guild-1", "role-1");
     expect(hit1).not.toBeNull();
     expect(hit2).toEqual(hit1);
-    // 1 miss (also served applyBlock's getBlock from negative cache) + 1 hit after invalidation
+    // 1 miss (also served applyBlock's getBlock from the negative cache) + 1 hit after invalidation
     expect(getCounts().dataGetCalls).toBe(2);
 
-    // restoreBlock deletes block and invalidates cache
     const restored = await restoreBlock(
       services,
       guild,
@@ -294,5 +270,28 @@ describe("getBlock", () => {
 
     expect(await getBlock(services, "guild-1", "role-1")).toBeNull();
     expect(getCounts().dataGetCalls).toBe(3);
+  });
+});
+
+describe("migrateLegacyBlocks", () => {
+  it("moves legacy role-slot records into the block store once", async () => {
+    const { services } = await createMockServices();
+    const { guild } = makeFakeGuild("role-1", false);
+    services.client.guilds.cache.set(guild.id, guild);
+
+    const block: BlockRecord = {
+      roleId: "role-1",
+      roleName: "Moderators",
+      expiresAt: Date.now() + 60_000,
+      previousMentionable: true,
+    };
+    await services.data.member(guild.id, "role-1").set("block", block);
+
+    expect(await migrateLegacyBlocks(services)).toBe(1);
+    expect(await getBlock(services, guild.id, "role-1")).toEqual(block);
+    expect(
+      await services.data.member(guild.id, "role-1").get("block"),
+    ).toBeNull();
+    expect(await migrateLegacyBlocks(services)).toBe(0);
   });
 });

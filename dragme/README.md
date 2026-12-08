@@ -2,6 +2,10 @@
 
 Ask the people in a voice channel to pull you into it. The request is posted as a card with **Accept**, **Decline**, and **Cancel** buttons.
 
+## Compatibility
+
+Requires Lumi with add-on API v3 (`apiVersion: 3`).
+
 ## Commands
 
 - `/dragme <user> <channel>` — request to join a voice channel. The selected user must currently be inside that channel.

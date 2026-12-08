@@ -1,5 +1,4 @@
 import {
-  AccentColors,
   type CardOptions,
   type CardReply,
   createActionButton,
@@ -8,7 +7,6 @@ import {
   formatTimestamp,
   makeCard,
   makeInfoCard,
-  noPingCard,
   row,
 } from "@lumi/ui";
 import {
@@ -147,7 +145,7 @@ export function confessionCard(
     actionRows: [row(...buttons)],
     ...(imageUrl ? { mediaGallery: imageGallery(imageUrl) } : {}),
   };
-  return noPingCard(makeInfoCard(`🕊️ ${displayTitle}`, text, options));
+  return makeInfoCard(`🕊️ ${displayTitle}`, text, options);
 }
 
 export function replyCard(
@@ -172,10 +170,9 @@ export function replyCard(
   const title = nested
     ? "Reply to Reply"
     : `Reply to Confession #${number}`;
-  const card = isOp
-    ? makeCard(AccentColors.gold, `↩️ ${title}`, body, options)
+  return isOp
+    ? makeCard("warning", `↩️ ${title}`, body, options)
     : makeInfoCard(`↩️ ${title}`, body, options);
-  return noPingCard(card);
 }
 
 export function buildConfessModal(allowImages: boolean): ModalBuilder {

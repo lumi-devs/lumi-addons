@@ -3,6 +3,10 @@
 Owner-managed rotating bot presence. Statuses are configured per server and the
 bot owner rotates them on a fixed interval.
 
+## Compatibility
+
+Requires Lumi with add-on API v3 (`apiVersion: 3`).
+
 ## Commands
 
 All commands are bot-owner only and must be run in a server.

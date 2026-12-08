@@ -8,7 +8,6 @@ import {
   makeInfoCard,
   makeSuccessCard,
   makeWarningCard,
-  noPingCard,
   row,
 } from "@lumi/ui";
 import { ButtonStyle, channelMention, userMention } from "discord.js";
@@ -40,19 +39,17 @@ function actionRow(request: DragRequest, disabled: boolean) {
 }
 
 export function requestCard(request: DragRequest): CardReply {
-  return noPingCard(
-    makeInfoCard(
-      "Voice Drag Request",
-      [
-        `${userMention(request.requesterId)} wants to be dragged into ${channelMention(request.channelId)}.`,
-        `Requested because ${userMention(request.targetUserId)} is in that channel.`,
-        `Anyone currently inside the channel can accept or decline. Expires ${formatTimestamp(new Date(request.expiresAt), "R")}.`,
-      ],
-      {
-        footer: "Only the requester can cancel this request.",
-        actionRows: [actionRow(request, false)],
-      },
-    ),
+  return makeInfoCard(
+    "Voice Drag Request",
+    [
+      `${userMention(request.requesterId)} wants to be dragged into ${channelMention(request.channelId)}.`,
+      `Requested because ${userMention(request.targetUserId)} is in that channel.`,
+      `Anyone currently inside the channel can accept or decline. Expires ${formatTimestamp(new Date(request.expiresAt), "R")}.`,
+    ],
+    {
+      footer: "Only the requester can cancel this request.",
+      actionRows: [actionRow(request, false)],
+    },
   );
 }
 
@@ -62,9 +59,7 @@ function outcomeCard(
   body: string,
   request: DragRequest,
 ): CardReply {
-  return noPingCard(
-    maker(title, body, { actionRows: [actionRow(request, true)] }),
-  );
+  return maker(title, body, { actionRows: [actionRow(request, true)] });
 }
 
 export function acceptedCard(

@@ -1,13 +1,13 @@
-import { defineListener } from "@lumi/module-kit";
-import { Events } from "discord.js";
+import type { ListenerDefinition, ModuleServices } from "@lumi/module-kit";
+import { Events, type ThreadChannel } from "discord.js";
 import { deleteThreadState } from "../state.js";
 
-export const threadDeleteListener = defineListener({
+export const threadDeleteListener: ListenerDefinition = {
   event: Events.ThreadDelete,
-  async handler(thread, services) {
+  async handler(thread: ThreadChannel, services: ModuleServices) {
     const guildId = thread.guildId;
     if (!guildId) return;
 
     await deleteThreadState(services, guildId, thread.id);
   },
-});
+};

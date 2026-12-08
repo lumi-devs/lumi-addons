@@ -46,11 +46,21 @@ nix develop --command bun run lint
 nix develop --command bun test
 ```
 
-To test addons against a running local Lumi v2 instance, symlink them into Lumi's `data/addons`:
+To test addons against a running local Lumi v2 instance, copy them into Lumi's `data/addons`:
 
 ```bash
 nix develop --command bun run link
 ```
+
+## Add-on API v3
+
+Add-ons target `apiVersion: 3`. The bot refuses a version 2 manifest.
+
+- `@lumi/addon-kit` is the SDK: `defineAddon`, `defineConfig`, `hasPermit`, `deleteGuildUserData`, `deleteUserData`.
+- Durable state lives in `services.data` (`guild`, `member`, `user`, `channel`, `role`, `global`, `custom` scopes).
+- `services.cache` is a namespaced L1+L2 cache.
+- Add-ons never receive `services.db`; the repository layer is stripped at runtime.
+- UI is Components V2 through `@lumi/ui` builders.
 
 ## Contributing
 

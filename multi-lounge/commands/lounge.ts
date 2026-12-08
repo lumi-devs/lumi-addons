@@ -16,10 +16,18 @@ export const loungeCommand: CommandDefinition = {
     ),
   requiredPermit: "mod.*",
   async execute(interaction, services) {
-    const guildId = requireGuildId(
-      interaction,
-      "Lounge stats are only available inside a server.",
-    );
+    const guildId = requireGuildId(interaction.guildId);
+    if (!guildId) {
+      await interaction.reply(
+        ephemeralCard(
+          makeErrorCard(
+            "Server Only",
+            "Lounge stats are only available inside a server.",
+          ),
+        ),
+      );
+      return;
+    }
 
     if (!services.modules.isEnabled(guildId, ModuleName)) {
       await interaction.reply(

@@ -2,6 +2,10 @@
 
 Automatically archives or locks threads after a configurable period of inactivity.
 
+## Compatibility
+
+Requires Lumi with add-on API v3 (`apiVersion: 3`).
+
 ## How it works
 
 When a thread is created under an enabled parent channel, Thread Cleaner records its cleanup deadline. Every message posted in a tracked thread pushes that deadline back, at most once per 60 seconds per thread. Every five minutes a sweep archives threads whose deadline has passed, or locks them and then archives them when the configured action is `lock`.
@@ -24,4 +28,4 @@ Thread Cleaner needs the **Manage Threads** permission in the enabled parent cha
 
 ## Privacy
 
-Thread Cleaner stores thread IDs, parent channel IDs, cleanup deadlines, and the chosen cleanup action in guild module storage. It does not store message content, user IDs, or other personal end-user data, so there is no user data export or deletion lifecycle.
+Thread Cleaner stores thread IDs, parent channel IDs, cleanup deadlines, and the chosen cleanup action in a guild-scoped `threads` data scope. It does not store message content, user IDs, or other personal end-user data, so there is no user data export or deletion lifecycle.

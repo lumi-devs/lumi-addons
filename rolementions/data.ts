@@ -1,15 +1,15 @@
 import type { ModuleServices } from "@lumi/module-kit";
+import type { Guild } from "discord.js";
 import { z } from "zod";
-import { ModuleName } from "./config.js";
+import type { TopStatsEntry } from "./ui.js";
 
 export const MentionsPrefix = "mentions:";
-export const BlockKey = "block";
 const MentionCounterTtlMs = 48 * 3600_000;
 const BlockSafetyTtlMs = 30 * 24 * 60 * 60 * 1000;
 const BlockCacheTtlMs = 60_000;
 const BlockNegativeTtlMs = 15_000;
-
-const DayPattern = /^\d{4}-\d{2}-\d{2}$/;
+const ListLimit = 5_000;
+const HistoryDayWindow = 3;
 
 export function utcDayKey(date = new Date()): string {
   return date.toISOString().slice(0, 10);
@@ -19,25 +19,13 @@ export function mentionsKey(day: string): string {
   return `${MentionsPrefix}${day}`;
 }
 
-export async function recordRoleMentions(
-  services: ModuleServices,
-  guildId: string,
-  roleIds: readonly string[],
-): Promise<void> {
-  const key = mentionsKey(utcDayKey());
-  const moduleName = services.moduleName ?? ModuleName;
+export function mentionCounterKey(day: string, roleId: string): string {
+  return `${mentionsKey(day)}:${roleId}`;
+}
 
-  await Promise.all(
-    [...new Set(roleIds)].map((roleId) =>
-      services.helpers.moduleData.incr(
-        guildId,
-        moduleName,
-        roleId,
-        key,
-        1,
-        { ttlMs: MentionCounterTtlMs },
-      ),
-    ),
+function recentUtcDays(count: number, now = Date.now()): string[] {
+  return Array.from({ length: count }, (_, index) =>
+    utcDayKey(new Date(now - index * 86_400_000)),
   );
 }
 
@@ -47,22 +35,50 @@ function countValue(value: unknown): number {
   return Math.max(0, Math.trunc(numeric));
 }
 
+export async function recordRoleMentions(
+  services: ModuleServices,
+  guildId: string,
+  roleIds: readonly string[],
+): Promise<void> {
+  const scope = services.data.custom("mentions", guildId);
+  const day = utcDayKey();
+
+  await Promise.all(
+    [...new Set(roleIds)].map((roleId) =>
+      scope.incr(mentionCounterKey(day, roleId), 1, {
+        ttlMs: MentionCounterTtlMs,
+      }),
+    ),
+  );
+}
+
 export async function getTodayCounts(
   services: ModuleServices,
   guildId: string,
 ): Promise<Map<string, number>> {
-  const entries = await services.helpers.moduleData.list<unknown>({
-    guildId,
-    moduleName: services.moduleName ?? ModuleName,
-    prefix: mentionsKey(utcDayKey()),
-    limit: 5_000,
-  });
-
+  const scope = services.data.custom("mentions", guildId);
+  const prefix = `${mentionsKey(utcDayKey())}:`;
   const counts = new Map<string, number>();
-  for (const entry of entries) {
-    const count = countValue(entry.value);
-    if (count > 0) counts.set(entry.targetId, count);
+  let after: string | undefined;
+
+  for (;;) {
+    const page = await scope.list<unknown>({
+      prefix,
+      limit: ListLimit,
+      ...(after !== undefined ? { after } : {}),
+    });
+
+    for (const row of page.rows) {
+      const roleId = row.key.slice(prefix.length);
+      const count = countValue(row.value);
+      if (roleId.length > 0 && count > 0) counts.set(roleId, count);
+    }
+
+    const next = page.rows.at(-1)?.id;
+    if (!page.hasMore || next === undefined) break;
+    after = next;
   }
+
   return counts;
 }
 
@@ -71,25 +87,37 @@ export interface DailyRoleCount {
   count: number;
 }
 
+export async function getTodayRankedMentions(
+  services: ModuleServices,
+  guild: Guild,
+): Promise<TopStatsEntry[]> {
+  const counts = await getTodayCounts(services, guild.id);
+  return [...counts.entries()]
+    .map(([roleId, count]) => ({
+      roleId,
+      roleName: guild.roles.cache.get(roleId)?.name ?? null,
+      count,
+    }))
+    .sort((a, b) => b.count - a.count || a.roleId.localeCompare(b.roleId));
+}
+
 export async function getRoleDailyCounts(
   services: ModuleServices,
   guildId: string,
   roleId: string,
 ): Promise<DailyRoleCount[]> {
-  const entries = await services.helpers.moduleData.list<unknown>({
-    guildId,
-    moduleName: services.moduleName ?? ModuleName,
-    targetId: roleId,
-    prefix: MentionsPrefix,
-    limit: 5_000,
-  });
+  const scope = services.data.custom("mentions", guildId);
+  const days = recentUtcDays(HistoryDayWindow);
+  const values = await scope.getMany<unknown>(
+    days.map((day) => mentionCounterKey(day, roleId)),
+  );
 
-  return entries
-    .map((entry) => ({
-      day: entry.key.slice(MentionsPrefix.length),
-      count: countValue(entry.value),
+  return days
+    .map((day) => ({
+      day,
+      count: countValue(values.get(mentionCounterKey(day, roleId))),
     }))
-    .filter((entry) => DayPattern.test(entry.day) && entry.count > 0)
+    .filter((entry) => entry.count > 0)
     .sort((a, b) => b.day.localeCompare(a.day));
 }
 
@@ -108,7 +136,7 @@ function parseBlock(value: unknown): BlockRecord | null {
 }
 
 function blockCacheKey(guildId: string, roleId: string): string {
-  return `${ModuleName}:block:${guildId}:${roleId}`;
+  return `block:${guildId}:${roleId}`;
 }
 
 async function invalidateBlockCache(
@@ -126,15 +154,8 @@ export async function getBlock(
   guildId: string,
   roleId: string,
 ): Promise<BlockRecord | null> {
-  const load = async (): Promise<BlockRecord | null> => {
-    const value = await services.helpers.moduleData.get<unknown>(
-      guildId,
-      services.moduleName ?? ModuleName,
-      roleId,
-      BlockKey,
-    );
-    return parseBlock(value);
-  };
+  const load = async (): Promise<BlockRecord | null> =>
+    parseBlock(await services.data.custom("blocks", guildId).get(roleId));
 
   if (services.cache) {
     return (await services.cache.getOrLoad(
@@ -152,18 +173,26 @@ export async function listBlocks(
   services: ModuleServices,
   guildId: string,
 ): Promise<BlockRecord[]> {
-  const entries = await services.helpers.moduleData.list<unknown>({
-    guildId,
-    moduleName: services.moduleName ?? ModuleName,
-    key: BlockKey,
-    limit: 5_000,
-  });
-
+  const scope = services.data.custom("blocks", guildId);
   const blocks: BlockRecord[] = [];
-  for (const entry of entries) {
-    const block = parseBlock(entry.value);
-    if (block) blocks.push(block);
+  let after: string | undefined;
+
+  for (;;) {
+    const page = await scope.list<unknown>({
+      limit: ListLimit,
+      ...(after !== undefined ? { after } : {}),
+    });
+
+    for (const row of page.rows) {
+      const block = parseBlock(row.value);
+      if (block) blocks.push(block);
+    }
+
+    const next = page.rows.at(-1)?.id;
+    if (!page.hasMore || next === undefined) break;
+    after = next;
   }
+
   return blocks;
 }
 
@@ -172,17 +201,11 @@ export async function setBlock(
   guildId: string,
   block: BlockRecord,
 ): Promise<void> {
-  await services.helpers.moduleData.set(
-    guildId,
-    services.moduleName ?? ModuleName,
-    block.roleId,
-    BlockKey,
-    block,
-    {
-      ttlMs:
-        Math.max(0, block.expiresAt - Date.now()) + BlockSafetyTtlMs,
-    },
-  );
+  await services.data
+    .custom("blocks", guildId)
+    .set(block.roleId, block, {
+      ttlMs: Math.max(0, block.expiresAt - Date.now()) + BlockSafetyTtlMs,
+    });
   await invalidateBlockCache(services, guildId, block.roleId);
 }
 
@@ -190,13 +213,10 @@ export async function deleteBlock(
   services: ModuleServices,
   guildId: string,
   roleId: string,
-): Promise<number> {
-  const deleted = await services.helpers.moduleData.delete(
-    guildId,
-    services.moduleName ?? ModuleName,
-    roleId,
-    BlockKey,
-  );
+): Promise<boolean> {
+  const deleted = await services.data
+    .custom("blocks", guildId)
+    .delete(roleId);
   await invalidateBlockCache(services, guildId, roleId);
   return deleted;
 }

@@ -6,6 +6,10 @@ threshold, Multi Lounge clones the base to open another lounge. Empty extras are
 removed automatically, so busy groups gain capacity without leaving dead
 channels behind. Each base scales independently.
 
+## Compatibility
+
+Requires Lumi with add-on API v3 (`apiVersion: 3`).
+
 ## Behavior
 
 - Every configured base starts its own group. The base channel is never deleted.
@@ -61,6 +65,6 @@ plus lifetime created, removed, and peak-concurrent counters.
 
 ## Privacy
 
-Multi Lounge does not store user identities. Durable state contains only managed
-voice channel IDs, lounge numbers, and aggregate counters. Cooldowns live in the
-shared cache and expire automatically.
+Multi Lounge does not store user identities. Guild-scoped state contains only
+managed voice channel IDs, lounge numbers, and aggregate counters. Creation
+cooldowns are guild-scoped data keys with a TTL, so they expire automatically.

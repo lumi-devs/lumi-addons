@@ -36,10 +36,18 @@ async function readContext(
   interaction: CommandInteraction,
   services: ModuleServices,
 ): Promise<ModerationContext | null> {
-  const guildId = requireGuildId(
-    interaction,
-    "This command can only be used in a server.",
-  );
+  const guildId = requireGuildId(interaction.guildId);
+  if (!guildId) {
+    await interaction.reply(
+      ephemeralCard(
+        makeErrorCard(
+          "Server Only",
+          "This command can only be used in a server.",
+        ),
+      ),
+    );
+    return null;
+  }
   if (!services.modules.isEnabled(guildId, ModuleName)) {
     await interaction.reply(
       ephemeralCard(

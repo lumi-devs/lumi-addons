@@ -1,6 +1,6 @@
+import { hasPermit } from "@lumi/addon-kit";
 import {
   type CommandDefinition,
-  hasPermitAccess,
   type ModuleServices,
   requireGuild,
   requireGuildId,
@@ -12,7 +12,6 @@ import {
   makeErrorCard,
   makeInfoCard,
   makeSuccessCard,
-  noPingCard,
 } from "@lumi/ui";
 import type { ChatInputCommandInteraction, Guild } from "discord.js";
 import { SlashCommandBuilder } from "discord.js";
@@ -167,11 +166,9 @@ async function runDeleteUser(
   }
   await interaction.reply(
     ephemeralCard(
-      noPingCard(
-        makeSuccessCard(
-          "Role Deleted",
-          `Removed <@${target.id}>'s custom role (${reason}).`,
-        ),
+      makeSuccessCard(
+        "Role Deleted",
+        `Removed <@${target.id}>'s custom role (${reason}).`,
       ),
     ),
   );
@@ -250,9 +247,7 @@ async function runDeleteRole(
 
   await interaction.reply(
     ephemeralCard(
-      noPingCard(
-        makeSuccessCard("Role Deleted", `Deleted <@&${role.id}> (${reason}).`),
-      ),
+      makeSuccessCard("Role Deleted", `Deleted <@&${role.id}> (${reason}).`),
     ),
   );
 }
@@ -293,19 +288,17 @@ async function runBlacklistAdd(
 
   await interaction.reply(
     ephemeralCard(
-      noPingCard(
-        makeSuccessCard("Member Blocked", [
-          `<@${target.id}> can no longer use custom roles.`,
-          ...(owned
-            ? [
-                roleDeleted
-                  ? "Their custom role was deleted."
-                  : "Their custom role data was removed, but I couldn't delete the Discord role.",
-              ]
-            : []),
-          ...(shares > 0 ? [`Removed them from ${shares} shared role(s).`] : []),
-        ]),
-      ),
+      makeSuccessCard("Member Blocked", [
+        `<@${target.id}> can no longer use custom roles.`,
+        ...(owned
+          ? [
+              roleDeleted
+                ? "Their custom role was deleted."
+                : "Their custom role data was removed, but I couldn't delete the Discord role.",
+            ]
+          : []),
+        ...(shares > 0 ? [`Removed them from ${shares} shared role(s).`] : []),
+      ]),
     ),
   );
 }
@@ -319,12 +312,10 @@ async function runBlacklistRemove(
   const removed = await removeBlacklist(services, guildId, target.id);
   await interaction.reply(
     ephemeralCard(
-      removed > 0
-        ? noPingCard(
-            makeSuccessCard(
-              "Member Unblocked",
-              `<@${target.id}> can use custom roles again.`,
-            ),
+      removed
+        ? makeSuccessCard(
+            "Member Unblocked",
+            `<@${target.id}> can use custom roles again.`,
           )
         : makeErrorCard("Not Blocked", `<@${target.id}> is not blacklisted.`),
     ),
@@ -339,7 +330,7 @@ async function runBlacklistList(
   const records = await listBlacklist(services, guildId);
   await interaction.reply(
     ephemeralCard(
-      noPingCard(buildBlacklistPageCard(records, 0, interaction.user.id)),
+      buildBlacklistPageCard(records, 0, interaction.user.id),
     ),
   );
 }
@@ -451,10 +442,18 @@ const boosterRoleCommand: CommandDefinition = {
       interaction,
       "Booster roles only work inside a server.",
     );
-    const guildId = requireGuildId(
-      interaction,
-      "Booster roles only work inside a server.",
-    );
+    const guildId = requireGuildId(interaction.guildId);
+    if (!guildId) {
+      await interaction.reply(
+        ephemeralCard(
+          makeErrorCard(
+            "Server Only",
+            "Booster roles only work inside a server.",
+          ),
+        ),
+      );
+      return;
+    }
     if (!services.modules.isEnabled(guildId, ModuleName)) {
       await interaction.reply(
         ephemeralCard(
@@ -471,7 +470,7 @@ const boosterRoleCommand: CommandDefinition = {
     const subcommand = interaction.options.getSubcommand();
 
     if (group === "admin") {
-      if (!(await hasPermitAccess(services, interaction, PermitNode))) {
+      if (!(await hasPermit(services, interaction, PermitNode))) {
         await interaction.reply(
           ephemeralCard(
             makeErrorCard(
@@ -513,7 +512,7 @@ const boosterRoleCommand: CommandDefinition = {
     const owned = await loadOwnedRole(services, guildId, interaction.user.id);
     if (owned) {
       await interaction.reply(
-        ephemeralCard(noPingCard(buildOwnerPanel(owned.record, owned.role, config))),
+        ephemeralCard(buildOwnerPanel(owned.record, owned.role, config)),
       );
       return;
     }
@@ -529,9 +528,7 @@ const boosterRoleCommand: CommandDefinition = {
     if (member && isEligible(member, config)) {
       await interaction.reply(
         ephemeralCard(
-          noPingCard(
-            buildCreatePanel(interaction.user.id, config, views.length > 0),
-          ),
+          buildCreatePanel(interaction.user.id, config, views.length > 0),
         ),
       );
       return;
@@ -539,7 +536,7 @@ const boosterRoleCommand: CommandDefinition = {
 
     if (views.length > 0) {
       await interaction.reply(
-        ephemeralCard(noPingCard(buildSharedPanel(interaction.user.id, views))),
+        ephemeralCard(buildSharedPanel(interaction.user.id, views)),
       );
       return;
     }

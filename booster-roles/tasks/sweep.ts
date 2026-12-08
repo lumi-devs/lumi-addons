@@ -1,6 +1,6 @@
 import {
-  mapWithConcurrency,
   type ModuleServices,
+  mapWithConcurrency,
   resolveMember,
   type TaskDefinition,
 } from "@lumi/module-kit";

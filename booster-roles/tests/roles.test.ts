@@ -1,10 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { parseInteractionId } from "../ids.js";
-import {
-  colorToHex,
-  parseHexColor,
-  validateRoleName,
-} from "../roles.js";
+import { colorToHex, parseHexColor, validateRoleName } from "../validation.js";
 
 describe("validateRoleName", () => {
   describe("basic validation", () => {

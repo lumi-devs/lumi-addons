@@ -8,9 +8,8 @@ import {
 
 export const ModuleName = "activity-roles";
 
-const RuleTargetId = "_";
 const RulePrefix = "rule:";
-const GrantedKey = "granted";
+const GrantedPrefix = "granted:";
 const RuleCacheTtlMs = 30_000;
 const GrantedCacheTtlMs = 30_000;
 const GrantedNegativeTtlMs = 30_000;
@@ -33,6 +32,10 @@ function rulesCacheKey(guildId: string): string {
 
 function grantedCacheKey(guildId: string, userId: string): string {
   return `${ModuleName}:granted:${guildId}:${userId}`;
+}
+
+function grantedKey(userId: string): string {
+  return `${GrantedPrefix}${userId}`;
 }
 
 export async function invalidateRuleCache(
@@ -60,16 +63,13 @@ async function loadRules(
   services: ModuleServices,
   guildId: string,
 ): Promise<ActivityRule[]> {
-  const entries = await services.helpers.moduleData.list<unknown>({
-    guildId,
-    moduleName: ModuleName,
-    targetId: RuleTargetId,
+  const page = await services.data.guild(guildId).list<unknown>({
     prefix: RulePrefix,
     limit: RuleQueryLimit,
   });
   const rules: ActivityRule[] = [];
-  for (const entry of entries) {
-    const parsed = ActivityRuleSchema.safeParse(entry.value);
+  for (const row of page.rows) {
+    const parsed = ActivityRuleSchema.safeParse(row.value);
     if (parsed.success) rules.push(parsed.data);
   }
   rules.sort(
@@ -101,17 +101,11 @@ export async function upsertRule(
   rule: ActivityRule,
 ): Promise<void> {
   const match = rule.match.trim();
-  await services.helpers.moduleData.set(
-    guildId,
-    ModuleName,
-    RuleTargetId,
-    ruleKey(rule.type, match),
-    {
-      type: rule.type,
-      match,
-      roleId: rule.roleId,
-    },
-  );
+  await services.data.guild(guildId).set(ruleKey(rule.type, match), {
+    type: rule.type,
+    match,
+    roleId: rule.roleId,
+  });
   await invalidateRuleCache(services, guildId);
 }
 
@@ -121,14 +115,11 @@ export async function deleteRule(
   type: ActivityTypeName,
   match: string,
 ): Promise<boolean> {
-  const deleted = await services.helpers.moduleData.delete(
-    guildId,
-    ModuleName,
-    RuleTargetId,
-    ruleKey(type, match),
-  );
-  if (deleted > 0) await invalidateRuleCache(services, guildId);
-  return deleted > 0;
+  const deleted = await services.data
+    .guild(guildId)
+    .delete(ruleKey(type, match));
+  if (deleted) await invalidateRuleCache(services, guildId);
+  return deleted;
 }
 
 async function loadGranted(
@@ -136,18 +127,13 @@ async function loadGranted(
   guildId: string,
   userId: string,
 ): Promise<string[] | null> {
-  const raw = await services.helpers.moduleData.get<unknown>(
-    guildId,
-    ModuleName,
-    userId,
-    GrantedKey,
-  );
+  const scope = services.data.guild(guildId);
+  const key = grantedKey(userId);
+  const raw = await scope.get<unknown>(key);
   if (raw === null) return null;
   const parsed = GrantedSchema.safeParse(raw);
   if (!parsed.success) {
-    await services.helpers.moduleData
-      .delete(guildId, ModuleName, userId, GrantedKey)
-      .catch(() => 0);
+    await scope.delete(key).catch(() => false);
     return null;
   }
   const unique = [...new Set(parsed.data.roleIds)];
@@ -177,22 +163,12 @@ export async function setGranted(
   userId: string,
   roleIds: readonly string[],
 ): Promise<void> {
+  const scope = services.data.guild(guildId);
   const unique = [...new Set(roleIds)];
   if (unique.length === 0) {
-    await services.helpers.moduleData.delete(
-      guildId,
-      ModuleName,
-      userId,
-      GrantedKey,
-    );
+    await scope.delete(grantedKey(userId));
   } else {
-    await services.helpers.moduleData.set(
-      guildId,
-      ModuleName,
-      userId,
-      GrantedKey,
-      { roleIds: unique },
-    );
+    await scope.set(grantedKey(userId), { roleIds: unique });
   }
   await invalidateGrantedCache(services, guildId, userId);
 }
@@ -202,41 +178,32 @@ export async function clearGranted(
   guildId: string,
   userId: string,
 ): Promise<number> {
-  const deleted = await services.helpers.moduleData.deleteTarget(
-    guildId,
-    ModuleName,
-    userId,
-  );
+  const deleted = await services.data.guild(guildId).delete(grantedKey(userId));
   await invalidateGrantedCache(services, guildId, userId);
-  return deleted;
+  return deleted ? 1 : 0;
 }
 
 export async function listGrantedTargets(
   services: ModuleServices,
   guildId: string,
 ): Promise<string[]> {
+  const scope = services.data.guild(guildId);
   const targets = new Set<string>();
-  let after: { guildId: string; targetId: string; key: string } | undefined;
+  let after: string | undefined;
 
   for (;;) {
-    const entries = await services.helpers.moduleData.list<unknown>({
-      guildId,
-      moduleName: ModuleName,
-      key: GrantedKey,
+    const page = await scope.list<unknown>({
+      prefix: GrantedPrefix,
       limit: GrantedPageLimit,
-      ...(after ? { after } : {}),
+      ...(after !== undefined ? { after } : {}),
     });
-    for (const entry of entries) {
-      targets.add(entry.targetId);
+    for (const row of page.rows) {
+      const userId = row.key.slice(GrantedPrefix.length);
+      if (userId.length > 0) targets.add(userId);
     }
-    if (entries.length < GrantedPageLimit) break;
-    const last = entries[entries.length - 1];
-    if (!last) break;
-    after = {
-      guildId: last.guildId,
-      targetId: last.targetId,
-      key: last.key,
-    };
+    const next = page.rows.at(-1)?.id;
+    if (!page.hasMore || next === undefined) break;
+    after = next;
   }
 
   return [...targets];

@@ -2,7 +2,7 @@ import { describe, expect, it } from "bun:test";
 import { createMockModuleServices } from "@lumi/module-kit/testing";
 import { ChannelType, PermissionFlagsBits } from "discord.js";
 import { dragmeCommand } from "../commands/dragme.js";
-import { getConfig } from "../config.js";
+import { ConfigKey, getConfig } from "../config.js";
 import {
   claimPendingRequest,
   type DragRequest,
@@ -28,70 +28,63 @@ function makeRequest(overrides: Partial<DragRequest> = {}): DragRequest {
   };
 }
 
-function createMockServices(options: {
-  config?: unknown;
-  configError?: Error;
-  withCache?: boolean;
-  distributedLock?: boolean;
-  takeLockResult?: (() => Promise<void>) | null;
-} = {}) {
+function createMockServices(
+  options: {
+    config?: unknown;
+    configError?: Error;
+    distributedLock?: boolean;
+    takeLockResult?: (() => Promise<void>) | null;
+  } = {},
+) {
   let configReads = 0;
-  let listCalls = 0;
+  let dataReads = 0;
+  const configStore = new Map<string, unknown>();
 
   const services = createMockModuleServices({
     moduleName: ModuleName,
-    ...(options.withCache === false ? { cache: undefined } : {}),
-    moduleConfig: {
-      read: async () => {
+    config: {
+      async get(guildId, key) {
         configReads += 1;
         if (options.configError) throw options.configError;
-        return options.config ?? {};
+        if (options.config !== undefined) return options.config;
+        return configStore.get(`${guildId}:${key}`);
+      },
+      async set(guildId, key, value) {
+        configStore.set(`${guildId}:${key}`, value);
+      },
+      async getAll() {
+        return Object.fromEntries(configStore);
+      },
+      async update(guildId, key, updater) {
+        const scoped = `${guildId}:${key}`;
+        const next = updater(configStore.get(scoped));
+        configStore.set(scoped, next);
+        return next;
+      },
+      async reset(guildId, key) {
+        configStore.delete(`${guildId}:${key}`);
       },
     },
   });
 
   if (options.distributedLock !== undefined) {
-    (services.helpers.cache as { distributed: boolean }).distributed =
+    (services.locks as { distributed: boolean }).distributed =
       options.distributedLock;
   }
   if (options.takeLockResult !== undefined) {
-    services.helpers.cache.takeLock = async () =>
-      options.takeLockResult ?? null;
+    services.locks.takeLock = async () => options.takeLockResult ?? null;
   }
 
-  const baseTakeIf = services.helpers.moduleData.takeIf.bind(
-    services.helpers.moduleData,
-  );
-  services.helpers.moduleData.takeIf = (async <T>(
-    guildId: string,
-    moduleName: string,
-    targetId: string,
-    key: string,
-    match: Record<string, unknown> | ((value: T) => boolean),
-  ) => {
-    const predicate =
-      typeof match === "function"
-        ? match
-        : (value: T) =>
-            Boolean(value && typeof value === "object") &&
-            Object.entries(match).every(
-              ([k, v]) => (value as Record<string, unknown>)[k] === v,
-            );
-    return baseTakeIf<T>(guildId, moduleName, targetId, key, predicate);
-  }) as typeof services.helpers.moduleData.takeIf;
-
-  const baseList = services.helpers.moduleData.list.bind(
-    services.helpers.moduleData,
-  );
-  services.helpers.moduleData.list = (async (query) => {
-    listCalls += 1;
-    return baseList(query);
-  }) as typeof services.helpers.moduleData.list;
+  const guildScope = services.data.guild.bind(services.data);
+  services.data.guild = (guildId: string) => {
+    dataReads += 1;
+    return guildScope(guildId);
+  };
 
   return {
     services,
     getConfigReads: () => configReads,
-    getListCalls: () => listCalls,
+    getDataReads: () => dataReads,
   };
 }
 
@@ -143,32 +136,38 @@ describe("claimPendingRequest", () => {
 });
 
 describe("getConfig", () => {
-  it("caches config reads when services.cache is present", async () => {
+  it("returns validated config values from the guild config", async () => {
     const { services, getConfigReads } = createMockServices({
       config: {
         requestChannelId: "123456789012345678",
-        timeoutMinutes: 15,
+        timeoutMinutes: "15",
         blacklistRoleIds: ["999"],
       },
-      withCache: true,
     });
 
-    const first = await getConfig(services, "guild-1");
-    const second = await getConfig(services, "guild-1");
+    const config = await getConfig(services, "guild-1");
 
-    expect(first).toEqual({
+    expect(config).toEqual({
       requestChannelId: "123456789012345678",
       timeoutMinutes: 15,
       blacklistRoleIds: ["999"],
     });
-    expect(second).toEqual(first);
     expect(getConfigReads()).toBe(1);
   });
 
-  it("returns defaults when moduleConfig.read fails", async () => {
+  it("returns schema defaults when no config is stored", async () => {
+    const { services } = createMockServices();
+
+    expect(await getConfig(services, "guild-1")).toEqual({
+      requestChannelId: null,
+      timeoutMinutes: 10,
+      blacklistRoleIds: [],
+    });
+  });
+
+  it("returns defaults when the config read fails", async () => {
     const { services } = createMockServices({
       configError: new Error("db unavailable"),
-      withCache: true,
     });
 
     const config = await getConfig(services, "guild-1");
@@ -176,6 +175,22 @@ describe("getConfig", () => {
     expect(config).toEqual({
       requestChannelId: null,
       timeoutMinutes: 10,
+      blacklistRoleIds: [],
+    });
+  });
+
+  it("persists config through the guild config key", async () => {
+    const { services } = createMockServices();
+
+    await services.config.set("guild-1", ConfigKey, {
+      requestChannelId: "text-1",
+      timeoutMinutes: 5,
+      blacklistRoleIds: [],
+    });
+
+    expect(await getConfig(services, "guild-1")).toEqual({
+      requestChannelId: "text-1",
+      timeoutMinutes: 5,
       blacklistRoleIds: [],
     });
   });
@@ -189,7 +204,6 @@ describe("dragme creation lock", () => {
         timeoutMinutes: 10,
         blacklistRoleIds: [],
       },
-      withCache: true,
     });
 
     let sendCalls = 0;
@@ -298,13 +312,13 @@ describe("dragme creation lock", () => {
 
 describe("expireSweepTask lock", () => {
   it("skips sweep when distributed lock is already held", async () => {
-    const { services, getListCalls } = createMockServices({
+    const { services, getDataReads } = createMockServices({
       distributedLock: true,
       takeLockResult: null,
     });
 
     await expireSweepTask.handler(services);
 
-    expect(getListCalls()).toBe(0);
+    expect(getDataReads()).toBe(0);
   });
 });

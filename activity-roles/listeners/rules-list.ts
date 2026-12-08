@@ -29,7 +29,15 @@ export const rulesListListener: ListenerDefinition = {
       );
       return;
     }
-    const guildId = requireGuildId(interaction, "Activity Roles runs per server.");
+    const guildId = requireGuildId(interaction.guildId);
+    if (!guildId) {
+      await interaction.reply(
+        ephemeralCard(
+          makeErrorCard("Server Only", "Activity Roles runs per server."),
+        ),
+      );
+      return;
+    }
     if (!services.modules.isEnabled(guildId, ModuleName)) {
       await interaction.reply(
         ephemeralCard(

@@ -2,6 +2,10 @@
 
 Role mention analytics and timed mention protection for Lumi v2.
 
+## Compatibility
+
+Requires Lumi with add-on API v3 (`apiVersion: 3`).
+
 ## What it does
 
 - Counts role mentions per role per UTC day and shows the day's most-mentioned roles.
@@ -53,11 +57,11 @@ Analytics subcommands (`stats`, `top`) require the `mod.rolementions` permit;
 - The addon does not set `defaultMemberPermissions`; analytics accept
   `mod.rolementions` or `admin.rolementions`, while protection changes require
   `admin.rolementions`.
-- Log messages use `noPingCard`, and roles are listed by name and ID rather than as pings.
+- Log messages are Components V2 cards that suppress mentions, and roles are listed by name and ID rather than as pings.
 
 ## Analytics retention and privacy
 
-- Mention analytics are aggregate counters keyed by role ID and UTC date (`mentions:<YYYY-MM-DD>`). They are stored with a 48-hour TTL.
+- Mention analytics are aggregate counters keyed by UTC date and role ID (`mentions:<YYYY-MM-DD>:<roleId>`). They are stored with a 48-hour TTL; a role's history is read from the days that can still be inside that window.
 - Only per-role counts are stored. Message content, message IDs, author IDs, and other user data are never stored.
 - Block records contain only role IDs, role names, an expiry timestamp, and the role's previous mentionable state.
 - Because no user data is stored, the module does not need a user-data export or deletion lifecycle.
@@ -65,6 +69,7 @@ Analytics subcommands (`stats`, `top`) require the `mod.rolementions` permit;
 ## Notes
 
 - A protected role is blocked only when it is mentionable. If it is already non-mentionable, no block is created.
+- Block records written before this version's storage layout are migrated into the current block store the first time the module becomes ready, so previously blocked roles are still restored on schedule.
 - Existing blocks are not extended by further mentions; they expire on their original schedule.
 - The one-minute sweep restores expired blocks, clears blocks for deleted roles, and re-applies an active block if its role was made mentionable again.
 - Unprotecting a role stops future automatic blocks but does not cancel an active block. Use `/rolementions unblock` for that.

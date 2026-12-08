@@ -1,39 +1,58 @@
 import { describe, expect, it } from "bun:test";
-import type { ModuleServices } from "@lumi/module-kit";
-import { Collection, type GuildMember, PermissionFlagsBits, type Role } from "discord.js";
+import type {
+  ModuleLockService,
+  ModuleServices,
+  ScopedDataAccessor,
+} from "@lumi/module-kit";
+import { createMockModuleServices } from "@lumi/module-kit/testing";
+import {
+  type Client,
+  Collection,
+  type GuildMember,
+  PermissionFlagsBits,
+  type Role,
+} from "discord.js";
 import {
   bumpStats,
   clearGranted,
   type GrantedRecord,
   getGranted,
+  getStats,
   ModuleName,
   setGranted,
 } from "../data.js";
 import { converge, sweepGuild, sweepIfDue } from "../engine.js";
 
 function createInMemoryCache() {
-  const store = new Map<string, { value: unknown; expiresAt: number }>();
-  const getOrLoadCalls: Array<{ key: string; ttlMs: number; negativeTtlMs?: number }> = [];
+  const store = new Map<string, unknown>();
+  const getOrLoadCalls: Array<{
+    key: string;
+    ttlMs: number;
+    negativeTtlMs?: number;
+  }> = [];
   const deletedKeys: string[] = [];
 
-  return {
-    getOrLoadCalls,
-    deletedKeys,
-    async getOrLoad(
+  const cache = {
+    async getOrLoad<V>(
       key: string,
       ttlMs: number,
-      loader: () => Promise<unknown>,
+      loader: () => Promise<V | null>,
       options?: { negativeTtlMs?: number },
-    ) {
-      getOrLoadCalls.push({ key, ttlMs, negativeTtlMs: options?.negativeTtlMs });
-      const existing = store.get(key);
-      if (existing && existing.expiresAt > Date.now()) {
-        return existing.value;
-      }
+    ): Promise<V | null> {
+      if (store.has(key)) return (store.get(key) as V | null) ?? null;
+      getOrLoadCalls.push({
+        key,
+        ttlMs,
+        ...(options?.negativeTtlMs !== undefined
+          ? { negativeTtlMs: options.negativeTtlMs }
+          : {}),
+      });
       const loaded = await loader();
-      const ttl = loaded === null ? (options?.negativeTtlMs ?? ttlMs) : ttlMs;
-      store.set(key, { value: loaded, expiresAt: Date.now() + ttl });
+      store.set(key, loaded);
       return loaded;
+    },
+    async set(key: string, value: unknown) {
+      store.set(key, value);
     },
     async delete(...keys: string[]) {
       for (const key of keys) {
@@ -41,7 +60,57 @@ function createInMemoryCache() {
         store.delete(key);
       }
     },
+    namespace() {
+      return cache;
+    },
+    close() {},
+  } as unknown as NonNullable<ModuleServices["cache"]>;
+
+  return { cache, getOrLoadCalls, deletedKeys };
+}
+
+function createMockLocks(distributed: boolean) {
+  const nxStore = new Map<string, { value: string; expiresAt: number }>();
+  const held = new Set<string>();
+  const setNxCalls: Array<{ key: string; ttlMs: number }> = [];
+
+  const locks: ModuleLockService = {
+    distributed,
+    async takeLock(key: string) {
+      if (held.has(key)) return null;
+      held.add(key);
+      return async () => {
+        held.delete(key);
+      };
+    },
+    async setNx(key: string, value: string, ttlMs: number) {
+      setNxCalls.push({ key, ttlMs });
+      const existing = nxStore.get(key);
+      if (existing && existing.expiresAt > Date.now()) return false;
+      nxStore.set(key, { value, expiresAt: Date.now() + ttlMs });
+      return true;
+    },
+    async getString(key: string) {
+      return nxStore.get(key)?.value ?? null;
+    },
   };
+
+  return { locks, held, setNxCalls };
+}
+
+function trackListCalls(services: ModuleServices) {
+  const calls: Array<Parameters<ScopedDataAccessor["list"]>[0]> = [];
+  const guild = services.data.guild.bind(services.data);
+  services.data.guild = (guildId: string) => {
+    const scope = guild(guildId);
+    const list = scope.list.bind(scope);
+    scope.list = <T>(options?: Parameters<ScopedDataAccessor["list"]>[0]) => {
+      calls.push(options);
+      return list<T>(options);
+    };
+    return scope;
+  };
+  return calls;
 }
 
 function createMockRole(id: string, position = 5, managed = false): Role {
@@ -111,13 +180,7 @@ function createMockServices(overrides?: {
   distributed?: boolean;
 }) {
   const cache = createInMemoryCache();
-  const dataStore = new Map<string, unknown>();
-  const setNxStore = new Map<string, { value: string; expiresAt: number }>();
-  const locks = new Set<string>();
-  const listCalls: Array<Record<string, unknown>> = [];
-  const getCalls: string[] = [];
-  const incrCalls: Array<{ key: string; delta: number }> = [];
-  const setNxCalls: Array<{ key: string; ttlMs: number }> = [];
+  const lockState = createMockLocks(overrides?.distributed ?? false);
 
   const guildId = "100000000000000001";
   const roleId = "200000000000000002";
@@ -150,9 +213,9 @@ function createMockServices(overrides?: {
     },
   };
 
-  for (const m of overrides?.members ?? []) {
-    (m as unknown as { guild: unknown }).guild = guild;
-    memberMap.set(m.id, m);
+  for (const member of overrides?.members ?? []) {
+    (member as unknown as { guild: unknown }).guild = guild;
+    memberMap.set(member.id, member);
   }
 
   const configData = {
@@ -164,21 +227,27 @@ function createMockServices(overrides?: {
     ...overrides?.config,
   };
 
-  const services = {
-    moduleName: ModuleName,
-    cache: cache as unknown as ModuleServices["cache"],
-    moduleConfig: {
-      read: async () => configData,
-    },
-    modules: {
-      isEnabled: () => true,
-    },
-    observability: {
-      logger: {
-        warn: () => undefined,
-        error: () => undefined,
-        info: () => undefined,
-        debug: () => undefined,
+  const configStore = new Map<string, unknown>();
+  const services = createMockModuleServices({
+    cache: cache.cache,
+    config: {
+      async get(guildId, key) {
+        return configStore.get(`${guildId}:${key}`) ?? configData;
+      },
+      async set(guildId, key, value) {
+        configStore.set(`${guildId}:${key}`, value);
+      },
+      async getAll() {
+        return configData;
+      },
+      async update(guildId, key, updater) {
+        const scoped = `${guildId}:${key}`;
+        const next = updater(configStore.get(scoped) ?? configData);
+        configStore.set(scoped, next);
+        return next;
+      },
+      async reset(guildId, key) {
+        configStore.delete(`${guildId}:${key}`);
       },
     },
     client: {
@@ -189,102 +258,10 @@ function createMockServices(overrides?: {
       channels: {
         fetch: async () => null,
       },
-    },
-    helpers: {
-      cache: {
-        distributed: overrides?.distributed ?? false,
-        setNx: async (key: string, value: string, ttlMs: number) => {
-          setNxCalls.push({ key, ttlMs });
-          const existing = setNxStore.get(key);
-          if (existing && existing.expiresAt > Date.now()) {
-            return false;
-          }
-          setNxStore.set(key, { value, expiresAt: Date.now() + ttlMs });
-          return true;
-        },
-        takeLock: async (key: string) => {
-          if (locks.has(key)) return null;
-          locks.add(key);
-          return async () => {
-            locks.delete(key);
-          };
-        },
-      },
-      moduleData: {
-        get: async <T>(
-          gId: string,
-          _mod: string,
-          targetId: string,
-          key: string,
-        ): Promise<T | null> => {
-          const fullKey = `${gId}:${targetId}:${key}`;
-          getCalls.push(fullKey);
-          return (dataStore.get(fullKey) as T | undefined) ?? null;
-        },
-        set: async (
-          gId: string,
-          _mod: string,
-          targetId: string,
-          key: string,
-          value: unknown,
-        ) => {
-          dataStore.set(`${gId}:${targetId}:${key}`, value);
-        },
-        delete: async (
-          gId: string,
-          _mod: string,
-          targetId: string,
-          key: string,
-        ) => {
-          return dataStore.delete(`${gId}:${targetId}:${key}`) ? 1 : 0;
-        },
-        incr: async (
-          gId: string,
-          _mod: string,
-          targetId: string,
-          key: string,
-          delta = 1,
-        ) => {
-          incrCalls.push({ key, delta });
-          const fullKey = `${gId}:${targetId}:${key}`;
-          const next = ((dataStore.get(fullKey) as number | undefined) ?? 0) + delta;
-          dataStore.set(fullKey, next);
-          return next;
-        },
-        list: async <T>(query: {
-          guildId?: string;
-          moduleName: string;
-          key?: string;
-        }) => {
-          listCalls.push(query);
-          const prefix = `${query.guildId ?? ""}:`;
-          const suffix = `:${query.key ?? ""}`;
-          const results: Array<{
-            guildId: string;
-            moduleName: string;
-            targetId: string;
-            key: string;
-            value: T;
-            expiresAt: null;
-          }> = [];
-          for (const [k, v] of dataStore.entries()) {
-            if (k.startsWith(prefix) && k.endsWith(suffix)) {
-              const targetId = k.slice(prefix.length, k.length - suffix.length);
-              results.push({
-                guildId: query.guildId ?? "",
-                moduleName: query.moduleName,
-                targetId,
-                key: query.key ?? "",
-                value: v as T,
-                expiresAt: null,
-              });
-            }
-          }
-          return results;
-        },
-      },
-    },
-  } as unknown as ModuleServices;
+    } as unknown as Partial<Client>,
+  });
+
+  services.locks = lockState.locks;
 
   return {
     services,
@@ -292,56 +269,58 @@ function createMockServices(overrides?: {
     guildId,
     roleId,
     cache,
-    dataStore,
-    listCalls,
-    getCalls,
-    incrCalls,
-    setNxCalls,
-    locks,
+    locks: lockState,
   };
 }
 
 describe("promoter data caching & stats", () => {
   it("caches getGranted including negative results and invalidates on set/clear", async () => {
-    const { services, guildId, cache, getCalls } = createMockServices();
+    const { services, guildId, cache } = createMockServices();
     const userId = "400000000000000001";
+    const cacheKey = `promoter:granted:${guildId}:${userId}`;
 
     expect(await getGranted(services, guildId, userId)).toBeNull();
     expect(await getGranted(services, guildId, userId)).toBeNull();
-    expect(getCalls).toHaveLength(1);
-    expect(cache.getOrLoadCalls[0]?.negativeTtlMs).toBe(30_000);
+    const reads = cache.getOrLoadCalls.filter((call) => call.key === cacheKey);
+    expect(reads).toHaveLength(1);
+    expect(reads[0]?.negativeTtlMs).toBe(30_000);
 
     const record: GrantedRecord = {
       grantedAt: "2026-01-01T00:00:00.000Z",
       reason: "custom status",
     };
     await setGranted(services, guildId, userId, record);
-    expect(cache.deletedKeys).toContain(`promoter:granted:${guildId}:${userId}`);
+    expect(cache.deletedKeys).toContain(cacheKey);
 
     expect(await getGranted(services, guildId, userId)).toEqual(record);
-    expect(await getGranted(services, guildId, userId)).toEqual(record);
-    expect(getCalls).toHaveLength(2);
+    expect(
+      cache.getOrLoadCalls.filter((call) => call.key === cacheKey),
+    ).toHaveLength(2);
 
     await clearGranted(services, guildId, userId);
     expect(await getGranted(services, guildId, userId)).toBeNull();
-    expect(getCalls).toHaveLength(3);
+    expect(
+      cache.getOrLoadCalls.filter((call) => call.key === cacheKey),
+    ).toHaveLength(3);
   });
 
-  it("bumps stats atomically via moduleData.incr", async () => {
-    const { services, guildId, incrCalls } = createMockServices();
+  it("bumps stats atomically through the guild data scope", async () => {
+    const { services, guildId } = createMockServices();
     await bumpStats(services, guildId, "grants");
     await bumpStats(services, guildId, "revokes");
-    expect(incrCalls).toEqual([
-      { key: "stats:grants", delta: 1 },
-      { key: "stats:revokes", delta: 1 },
-    ]);
+    await bumpStats(services, guildId, "grants");
+
+    expect(await getStats(services, guildId)).toEqual({
+      grants: 2,
+      revokes: 1,
+    });
   });
 });
 
 describe("promoter converge & concurrency", () => {
   it("coalesces concurrent converge calls for the same member", async () => {
     let addCalls = 0;
-    const { services, guild, guildId, incrCalls } = createMockServices();
+    const { services, guild, guildId } = createMockServices();
     const member = createMockMember({
       id: "400000000000000002",
       guild,
@@ -377,7 +356,10 @@ describe("promoter converge & concurrency", () => {
     expect(r2).toBe("holding");
     expect(r3).toBe("holding");
     expect(addCalls).toBe(1);
-    expect(incrCalls).toEqual([{ key: "stats:grants", delta: 1 }]);
+    expect(await getStats(services, guildId)).toEqual({
+      grants: 1,
+      revokes: 0,
+    });
   });
 
   it("returns not-manageable when canManageRole fails", async () => {
@@ -426,7 +408,7 @@ describe("promoter sweepGuild & sweepIfDue", () => {
       statusText: "discord.gg/lumi",
     });
 
-    const { services, guildId, listCalls, getCalls } = createMockServices({
+    const { services, guildId, roleId } = createMockServices({
       members: [mGrant, mRevoke, mSkip, mBot],
     });
     await setGranted(services, guildId, mRevoke.id, {
@@ -434,23 +416,22 @@ describe("promoter sweepGuild & sweepIfDue", () => {
       reason: "custom status",
     });
 
+    const listCalls = trackListCalls(services);
     const summary = await sweepGuild(services, guildId);
+
     expect(summary).toEqual({ checked: 2, changed: 2 });
     expect(listCalls).toHaveLength(1);
-    expect(listCalls[0]).toMatchObject({
-      guildId,
-      moduleName: ModuleName,
-      key: "granted",
-    });
-    expect(getCalls.some((k) => k.includes(mSkip.id))).toBe(false);
-    expect(mGrant.roles.cache.has(ctx.roleId)).toBe(true);
-    expect(mRevoke.roles.cache.has(ctx.roleId)).toBe(false);
+    expect(listCalls[0]?.prefix).toBe("granted:");
+    expect(await getGranted(services, guildId, mSkip.id)).toBeNull();
+    expect(mGrant.roles.cache.has(roleId)).toBe(true);
+    expect(mRevoke.roles.cache.has(roleId)).toBe(false);
   });
 
   it("uses atomic setNx in sweepIfDue so concurrent calls only sweep once", async () => {
-    const { services, guildId, setNxCalls, listCalls } = createMockServices({
+    const { services, guildId, locks } = createMockServices({
       members: [],
     });
+    const listCalls = trackListCalls(services);
 
     const [ran1, ran2, ran3] = await Promise.all([
       sweepIfDue(services, guildId),
@@ -459,16 +440,17 @@ describe("promoter sweepGuild & sweepIfDue", () => {
     ]);
 
     expect([ran1, ran2, ran3].filter(Boolean)).toHaveLength(1);
-    expect(setNxCalls).toHaveLength(3);
+    expect(locks.setNxCalls).toHaveLength(3);
     expect(listCalls).toHaveLength(1);
   });
 
   it("skips sweepIfDue when distributed sweep lock is already held", async () => {
-    const { services, guildId, locks, listCalls } = createMockServices({
+    const { services, guildId, locks } = createMockServices({
       members: [],
       distributed: true,
     });
-    locks.add(`${ModuleName}:sweep-lock:${guildId}`);
+    locks.held.add(`${ModuleName}:sweep-lock:${guildId}`);
+    const listCalls = trackListCalls(services);
 
     const ran = await sweepIfDue(services, guildId);
     expect(ran).toBe(false);

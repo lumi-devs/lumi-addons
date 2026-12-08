@@ -1,5 +1,5 @@
 {
-  "apiVersion": 2,
+  "apiVersion": 3,
   "name": "multi-lounge",
   "displayName": "Multi Lounge",
   "emoji": "🛋️",
@@ -60,6 +60,5 @@
   ],
   "requirements": [],
   "conflicts": [],
-  "capabilities": [],
   "endUserDataStatement": "Stores only voice channel identifiers and aggregate lounge counters. No personal user data is stored."
 }

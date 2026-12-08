@@ -1,13 +1,14 @@
 import { type ModuleServices, withKeyLock } from "@lumi/module-kit";
 import { z } from "zod";
-import { moduleNameOf } from "./config.js";
 
 export const RoleKey = "role";
 export const UserRolesKey = "roles";
 export const BlacklistKey = "blacklist";
-const RoleListPrefix = "role";
+const RoleListPrefix = `${RoleKey}:`;
+const BlacklistListPrefix = `${BlacklistKey}:`;
 const RoleCacheTtlMs = 30_000;
 const NegativeOwnerCacheTtlMs = 15_000;
+const ListLimit = 5_000;
 
 const RoleRecordSchema = z.object({
   roleId: z.string(),
@@ -33,6 +34,14 @@ export type RoleRecord = z.infer<typeof RoleRecordSchema>;
 export type UserRoleIndex = z.infer<typeof UserRoleIndexSchema>;
 export type BlacklistRecord = z.infer<typeof BlacklistRecordSchema>;
 
+function roleRecordKey(roleId: string): string {
+  return `${RoleKey}:${roleId}`;
+}
+
+function blacklistRecordKey(userId: string): string {
+  return `${BlacklistKey}:${userId}`;
+}
+
 function roleCacheKey(guildId: string, roleId: string): string {
   return `booster-roles:role:${guildId}:${roleId}`;
 }
@@ -41,19 +50,27 @@ function ownerCacheKey(guildId: string, ownerId: string): string {
   return `booster-roles:owner:${guildId}:${ownerId}`;
 }
 
-async function cacheGet<T>(
+async function cacheGetOrLoad<T>(
   services: ModuleServices,
   key: string,
+  ttlMs: number,
+  load: () => Promise<T | null>,
+  negativeTtlMs?: number,
 ): Promise<T | null> {
-  if (!services.cache) return null;
+  if (!services.cache) return load();
   try {
-    return await services.cache.get<T>(key);
-  } catch (error) {
-    services.observability.logger.warn("booster-roles cache get failed", {
+    return await services.cache.getOrLoad<T>(
       key,
-      error,
-    });
-    return null;
+      ttlMs,
+      load,
+      negativeTtlMs === undefined ? undefined : { negativeTtlMs },
+    );
+  } catch (error) {
+    services.observability.logger.warn(
+      "booster-roles cache getOrLoad failed",
+      { key, error },
+    );
+    return load();
   }
 }
 
@@ -98,28 +115,20 @@ export async function getRoleById(
   guildId: string,
   roleId: string,
 ): Promise<RoleRecord | null> {
-  const cached = await cacheGet<RoleRecord>(
+  const load = async (): Promise<RoleRecord | null> => {
+    const stored = await services.data
+      .guild(guildId)
+      .get<unknown>(roleRecordKey(roleId));
+    const parsed = RoleRecordSchema.safeParse(stored);
+    return parsed.success ? parsed.data : null;
+  };
+
+  return cacheGetOrLoad(
     services,
     roleCacheKey(guildId, roleId),
-  );
-  if (cached) return cached;
-
-  const stored = await services.helpers.moduleData.get<unknown>(
-    guildId,
-    moduleNameOf(services),
-    roleId,
-    RoleKey,
-  );
-  const parsed = RoleRecordSchema.safeParse(stored);
-  if (!parsed.success) return null;
-
-  await cacheSet(
-    services,
-    roleCacheKey(guildId, roleId),
-    parsed.data,
     RoleCacheTtlMs,
+    load,
   );
-  return parsed.data;
 }
 
 export async function getRoleByOwner(
@@ -143,25 +152,13 @@ export async function getRoleByOwner(
     return null;
   };
 
-  let roleId: string | null;
-  if (services.cache) {
-    try {
-      roleId = await services.cache.getOrLoad<string | null>(
-        key,
-        RoleCacheTtlMs,
-        loadOwnerRoleId,
-        { negativeTtlMs: NegativeOwnerCacheTtlMs },
-      );
-    } catch (error) {
-      services.observability.logger.warn("booster-roles cache getOrLoad failed", {
-        key,
-        error,
-      });
-      roleId = await loadOwnerRoleId();
-    }
-  } else {
-    roleId = await loadOwnerRoleId();
-  }
+  const roleId = await cacheGetOrLoad<string>(
+    services,
+    key,
+    RoleCacheTtlMs,
+    loadOwnerRoleId,
+    NegativeOwnerCacheTtlMs,
+  );
 
   if (!roleId) return null;
   const record = await getRoleById(services, guildId, roleId);
@@ -181,13 +178,9 @@ export async function setRoleRecord(
   guildId: string,
   record: RoleRecord,
 ): Promise<void> {
-  await services.helpers.moduleData.set(
-    guildId,
-    moduleNameOf(services),
-    record.roleId,
-    RoleKey,
-    record,
-  );
+  await services.data
+    .guild(guildId)
+    .set(roleRecordKey(record.roleId), record);
   await cacheSet(
     services,
     roleCacheKey(guildId, record.roleId),
@@ -206,13 +199,10 @@ export async function deleteRoleRecord(
   services: ModuleServices,
   guildId: string,
   record: RoleRecord,
-): Promise<number> {
-  const deleted = await services.helpers.moduleData.delete(
-    guildId,
-    moduleNameOf(services),
-    record.roleId,
-    RoleKey,
-  );
+): Promise<boolean> {
+  const deleted = await services.data
+    .guild(guildId)
+    .delete(roleRecordKey(record.roleId));
   await cacheDel(services, roleCacheKey(guildId, record.roleId));
   await cacheDel(services, ownerCacheKey(guildId, record.ownerId));
   return deleted;
@@ -222,16 +212,13 @@ export async function listRoleRecords(
   services: ModuleServices,
   guildId: string,
 ): Promise<RoleRecord[]> {
-  const rows = await services.helpers.moduleData.list<unknown>({
-    guildId,
-    moduleName: moduleNameOf(services),
+  const page = await services.data.guild(guildId).list<unknown>({
     prefix: RoleListPrefix,
-    limit: 5_000,
+    limit: ListLimit,
   });
 
   const records: RoleRecord[] = [];
-  for (const row of rows) {
-    if (row.key !== RoleKey) continue;
+  for (const row of page.rows) {
     const parsed = RoleRecordSchema.safeParse(row.value);
     if (parsed.success) records.push(parsed.data);
   }
@@ -243,12 +230,9 @@ export async function getUserRoleIndex(
   guildId: string,
   userId: string,
 ): Promise<UserRoleIndex> {
-  const stored = await services.helpers.moduleData.get<unknown>(
-    guildId,
-    moduleNameOf(services),
-    userId,
-    UserRolesKey,
-  );
+  const stored = await services.data
+    .member(guildId, userId)
+    .get<unknown>(UserRolesKey);
   const parsed = UserRoleIndexSchema.safeParse(stored ?? {});
   return parsed.success ? parsed.data : { owned: [], shared: [] };
 }
@@ -263,22 +247,12 @@ export async function saveUserRoleIndex(
     owned: uniqueIds(index.owned),
     shared: uniqueIds(index.shared),
   };
+  const scope = services.data.member(guildId, userId);
   if (next.owned.length === 0 && next.shared.length === 0) {
-    await services.helpers.moduleData.delete(
-      guildId,
-      moduleNameOf(services),
-      userId,
-      UserRolesKey,
-    );
+    await scope.delete(UserRolesKey);
     return;
   }
-  await services.helpers.moduleData.set(
-    guildId,
-    moduleNameOf(services),
-    userId,
-    UserRolesKey,
-    next,
-  );
+  await scope.set(UserRolesKey, next);
 }
 
 async function mutateUserRoleIndex(
@@ -347,12 +321,9 @@ export async function getBlacklistRecord(
   guildId: string,
   userId: string,
 ): Promise<BlacklistRecord | null> {
-  const stored = await services.helpers.moduleData.get<unknown>(
-    guildId,
-    moduleNameOf(services),
-    userId,
-    BlacklistKey,
-  );
+  const stored = await services.data
+    .guild(guildId)
+    .get<unknown>(blacklistRecordKey(userId));
   const parsed = BlacklistRecordSchema.safeParse(stored);
   return parsed.success ? parsed.data : null;
 }
@@ -375,26 +346,17 @@ export async function addBlacklist(
   const record: BlacklistRecord = reason
     ? { at: Date.now(), by, reason }
     : { at: Date.now(), by };
-  await services.helpers.moduleData.set(
-    guildId,
-    moduleNameOf(services),
-    userId,
-    BlacklistKey,
-    record,
-  );
+  await services.data
+    .guild(guildId)
+    .set(blacklistRecordKey(userId), record);
 }
 
 export async function removeBlacklist(
   services: ModuleServices,
   guildId: string,
   userId: string,
-): Promise<number> {
-  return services.helpers.moduleData.delete(
-    guildId,
-    moduleNameOf(services),
-    userId,
-    BlacklistKey,
-  );
+): Promise<boolean> {
+  return services.data.guild(guildId).delete(blacklistRecordKey(userId));
 }
 
 export interface ListedBlacklistRecord {
@@ -406,17 +368,18 @@ export async function listBlacklist(
   services: ModuleServices,
   guildId: string,
 ): Promise<ListedBlacklistRecord[]> {
-  const rows = await services.helpers.moduleData.list<unknown>({
-    guildId,
-    moduleName: moduleNameOf(services),
-    key: BlacklistKey,
-    limit: 5_000,
+  const page = await services.data.guild(guildId).list<unknown>({
+    prefix: BlacklistListPrefix,
+    limit: ListLimit,
   });
   const records: ListedBlacklistRecord[] = [];
-  for (const row of rows) {
+  for (const row of page.rows) {
     const parsed = BlacklistRecordSchema.safeParse(row.value);
     if (parsed.success) {
-      records.push({ userId: row.targetId, record: parsed.data });
+      records.push({
+        userId: row.key.slice(BlacklistListPrefix.length),
+        record: parsed.data,
+      });
     }
   }
   return records;

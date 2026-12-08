@@ -5,6 +5,10 @@ with an optional title, and the bot posts their message as a card with no author
 name. Other members can reply anonymously in a per-confession thread or in the
 main channel, including replying to replies.
 
+## Compatibility
+
+Requires Lumi with add-on API v3 (`apiVersion: 3`).
+
 ## Anonymity model
 
 Each server gets one random 32-byte salt, stored in the module's durable data.

@@ -1,8 +1,5 @@
-import {
-  invalidateTypedConfig,
-  type ModuleServices,
-  readTypedConfig,
-} from "@lumi/module-kit";
+import { defineConfig } from "@lumi/addon-kit";
+import type { ModuleServices } from "@lumi/module-kit";
 import { z } from "zod";
 
 export const ModuleName = "rolementions";
@@ -35,6 +32,8 @@ export const ConfigSchema = z.object({
 
 export type RoleMentionsConfig = z.infer<typeof ConfigSchema>;
 
+const config = defineConfig({ key: ConfigKey, schema: ConfigSchema });
+
 export function findProtectedRole(
   config: RoleMentionsConfig,
   roleId: string,
@@ -56,27 +55,24 @@ export async function readConfig(
   services: ModuleServices,
   guildId: string,
 ): Promise<RoleMentionsConfig> {
-  return readTypedConfig(services, ConfigSchema, ConfigKey, guildId, {
-    fallback: ConfigSchema.parse({}),
-  });
+  try {
+    return await config.get(services, guildId);
+  } catch (error) {
+    services.observability.logger.warn("role-mentions config read failed", {
+      guildId,
+      error,
+    });
+    return ConfigSchema.parse({});
+  }
 }
 
 export async function saveConfig(
   services: ModuleServices,
   guildId: string,
-  config: RoleMentionsConfig,
+  next: RoleMentionsConfig,
 ): Promise<boolean> {
-  const moduleName = services.moduleName ?? ModuleName;
   try {
-    await services.moduleConfig.save(
-      guildId,
-      moduleName,
-      ConfigKey,
-      config,
-    );
-    await invalidateTypedConfig(services, ConfigKey, guildId).catch(
-      () => undefined,
-    );
+    await config.save(services, guildId, next);
     return true;
   } catch (error) {
     services.observability.logger.warn("role-mentions config save failed", {

@@ -1,6 +1,7 @@
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { validateManifest as parseManifest } from "@lumi/module-runtime";
 
 const ROOT = path.resolve(fileURLToPath(new URL("../", import.meta.url)));
 const SKIP: Record<string, true> = {
@@ -11,8 +12,9 @@ const SKIP: Record<string, true> = {
   coverage: true,
 };
 const ALLOWED_PACKAGES = [
+  "@lumi/addon-kit",
   "@lumi/module-kit",
-  "@lumi/foundation",
+  "@lumi/module-contracts",
   "@lumi/ui",
 ];
 
@@ -26,17 +28,6 @@ function isAllowedImport(specifier: string): boolean {
   );
 }
 
-const ManifestRequired = [
-  "apiVersion",
-  "name",
-  "displayName",
-  "emoji",
-  "description",
-  "version",
-  "entry",
-  "endUserDataStatement",
-] as const;
-
 async function exists(target: string): Promise<boolean> {
   try {
     await fs.access(target);
@@ -47,74 +38,35 @@ async function exists(target: string): Promise<boolean> {
 }
 
 function validateManifest(dir: string, raw: string): string[] {
-  const errors: string[] = [];
-  let manifest: Record<string, unknown>;
+  let parsed: unknown;
   try {
-    manifest = JSON.parse(raw) as Record<string, unknown>;
+    parsed = JSON.parse(raw);
   } catch (error) {
     return [`manifest.json is not valid JSON: ${(error as Error).message}`];
   }
 
-  for (const key of ManifestRequired) {
-    if (!(key in manifest)) errors.push(`manifest.json missing "${key}"`);
+  const result = parseManifestSafe(parsed);
+  if (!result.ok) return result.errors;
+  return result.manifest.name === dir
+    ? []
+    : [`manifest.name "${result.manifest.name}" must match directory "${dir}"`];
+}
+
+function parseManifestSafe(
+  value: unknown,
+): { ok: true; manifest: ReturnType<typeof parseManifest> } | { ok: false; errors: string[] } {
+  try {
+    return { ok: true, manifest: parseManifest(value) };
+  } catch (error) {
+    const issues = (error as { issues?: Array<{ path: Array<string | number>; message: string }> }).issues;
+    if (!issues) return { ok: false, errors: [(error as Error).message] };
+    return {
+      ok: false,
+      errors: issues.map(
+        (issue) => `manifest.${issue.path.join(".") || "(root)"}: ${issue.message}`,
+      ),
+    };
   }
-  if (manifest.apiVersion !== 2) errors.push('apiVersion must be 2');
-  if (manifest.name !== dir) {
-    errors.push(`manifest.name "${String(manifest.name)}" must match directory "${dir}"`);
-  }
-  if (
-    typeof manifest.description === "string" &&
-    manifest.description.length > 200
-  ) {
-    errors.push("description must be 200 characters or fewer");
-  }
-  if (typeof manifest.version === "string" && !/^\d+\.\d+\.\d+$/.test(manifest.version)) {
-    errors.push("version must be semver (x.y.z)");
-  }
-  if (typeof manifest.entry !== "string" || manifest.entry.length === 0) {
-    errors.push("entry must be a non-empty string");
-  }
-  if ("supermodule" in manifest || "submodules" in manifest) {
-    errors.push("supermodules are not supported in API v2");
-  }
-  if (
-    "configFields" in manifest &&
-    manifest.configFields !== undefined &&
-    !Array.isArray(manifest.configFields)
-  ) {
-    errors.push("configFields must be an array");
-  }
-  if (Array.isArray(manifest.configFields)) {
-    for (const field of manifest.configFields) {
-      if (
-        !field ||
-        typeof field !== "object" ||
-        typeof (field as Record<string, unknown>).key !== "string"
-      ) {
-        errors.push("every configFields entry must have a string key");
-      }
-    }
-  }
-  for (const key of ["requirements", "conflicts"] as const) {
-    if (
-      key in manifest &&
-      manifest[key] !== undefined &&
-      (!Array.isArray(manifest[key]) ||
-        (manifest[key] as unknown[]).some(
-          (value) => typeof value !== "string",
-        ))
-    ) {
-      errors.push(`${key} must be an array of strings`);
-    }
-  }
-  if (
-    "capabilities" in manifest &&
-    manifest.capabilities !== undefined &&
-    !Array.isArray(manifest.capabilities)
-  ) {
-    errors.push("capabilities must be an array");
-  }
-  return errors;
 }
 
 async function listTsFiles(dir: string): Promise<string[]> {

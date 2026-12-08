@@ -4,6 +4,10 @@ Casino games, crime, cooldown grinds, and a role-granting shop. Every coin movem
 
 All responses are ephemeral, so bets, payouts, inventories, and jail sentences stay private.
 
+## Compatibility
+
+Requires Lumi with add-on API v3 (`apiVersion: 3`).
+
 ## Commands
 
 ### Games
@@ -73,9 +77,10 @@ Buying a role item still adds it to your inventory. If the bot lacks Manage Role
 
 - Active blackjack games (`blackjack`), jail records (`jail`), and inventories are stored in module data keyed by user ID. Per-item stock counters are stored guild-wide.
 - Cooldowns are stored in the ephemeral cache with a TTL.
-- Coin balances and transaction history are stored by the economy ledger.
-- GDPR export returns this module's records plus the economy export. GDPR deletion removes all of this module's records for the user and calls the economy ledger's delete user data routine.
+- Coin balances and transaction history are stored by the economy ledger, which this add-on only reaches through the `economy` capability.
+- GDPR export returns this module's records. GDPR deletion removes this module's records for the user in that server; the economy module erases its own ledger data.
 
 ## Requirements
 
-No privileged intents are required. The bot needs **Manage Roles** only if the shop grants role items.
+- The **Economy** module must be installed and enabled. Without it the games cannot move coins.
+- No privileged intents are required. The bot needs **Manage Roles** only if the shop grants role items.

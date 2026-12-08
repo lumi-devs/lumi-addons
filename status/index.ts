@@ -1,7 +1,5 @@
-import {
-  defineModule,
-  type ModuleDefinition,
-} from "@lumi/module-kit";
+import { defineAddon } from "@lumi/addon-kit";
+import type { ModuleDefinition } from "@lumi/module-kit";
 import { z } from "zod";
 import { statusCommand } from "./commands/status.js";
 import { ModuleName } from "./data.js";
@@ -10,7 +8,7 @@ import { rotateTask } from "./tasks/rotate.js";
 
 const ConfigSchema = z.object({});
 
-const statusModule: ModuleDefinition = defineModule({
+const statusModule: ModuleDefinition = defineAddon({
   name: ModuleName,
   displayName: "Status Rotator",
   emoji: "🔁",

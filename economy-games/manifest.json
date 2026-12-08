@@ -1,5 +1,5 @@
 {
-  "apiVersion": 2,
+  "apiVersion": 3,
   "name": "economy-games",
   "displayName": "Economy Games",
   "emoji": "🎰",
@@ -134,6 +134,8 @@
   ],
   "requirements": [],
   "conflicts": [],
-  "capabilities": [],
-  "endUserDataStatement": "Stores active blackjack games, jail sentences, shop inventories, and per-item stock counters keyed by user ID. Currency balances and transactions live in the economy ledger and are removed on erasure."
+  "endUserDataStatement": "Stores active blackjack games, jail sentences, shop inventories, and per-item stock counters keyed by user ID. Currency balances and transactions live in the economy ledger, which this add-on reaches only through the economy capability; the economy module owns their erasure.",
+  "dependencies": {
+    "economy": ">=2.0.0"
+  }
 }

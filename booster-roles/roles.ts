@@ -9,7 +9,6 @@ import {
 import {
   cardCreateOptions,
   makeInfoCard,
-  noPingCard,
 } from "@lumi/ui";
 import type { Guild, GuildMember, Role } from "discord.js";
 import type { Config } from "./config.js";
@@ -27,8 +26,7 @@ import {
   removeSharedRole,
   setRoleRecord,
 } from "./data.js";
-
-const ReservedNames: Record<string, true> = { everyone: true, here: true };
+import { colorToHex, parseHexColor, validateRoleName } from "./validation.js";
 
 export function withRoleLock<T>(
   services: ModuleServices,
@@ -37,10 +35,6 @@ export function withRoleLock<T>(
 ): Promise<T> {
   return withKeyLock(services, `booster-roles:lock:${key}`, task);
 }
-
-export type NameValidation =
-  | { ok: true; value: string }
-  | { ok: false; reason: string };
 
 export type CreateRoleResult =
   | { ok: true; record: RoleRecord; role: Role }
@@ -53,50 +47,6 @@ export type ShareResult =
 export type RemoveShareResult =
   | { ok: true; removed: boolean }
   | { ok: false; reason: string };
-
-export function validateRoleName(
-  raw: string,
-  maxLength: number,
-): NameValidation {
-  const value = raw
-    .normalize("NFC")
-    .replace(/[\p{Cc}\p{Cf}]/gu, " ")
-    .replace(/\s+/g, " ")
-    .trim();
-  if (value.length === 0) {
-    return { ok: false, reason: "The role name can't be empty." };
-  }
-  if (value.length > maxLength) {
-    return {
-      ok: false,
-      reason: `The role name must be ${maxLength} characters or fewer.`,
-    };
-  }
-  const normalized = value.replace(/^@+/, "").toLowerCase();
-  if (ReservedNames[normalized] === true) {
-    return { ok: false, reason: "That name is reserved by Discord." };
-  }
-  return { ok: true, value };
-}
-
-export function parseHexColor(raw: string): number | null {
-  let hex = raw.trim().toLowerCase();
-  if (hex.startsWith("#")) hex = hex.slice(1);
-  else if (hex.startsWith("0x")) hex = hex.slice(2);
-
-  if (/^[0-9a-f]{3}$/.test(hex)) {
-    hex = hex
-      .split("")
-      .map((character) => character + character)
-      .join("");
-  }
-  if (!/^[0-9a-f]{6}$/.test(hex)) return null;
-  return Number.parseInt(hex, 16);
-}
-
-export function colorToHex(color: number): string {
-  return `#${(color & 0xffffff).toString(16).padStart(6, "0").toUpperCase()}`;
-}
 
 export function isEligible(member: GuildMember, config: Config): boolean {
   if (member.premiumSinceTimestamp !== null) return true;
@@ -589,13 +539,11 @@ async function logRoleRemoval(
     .catch(() => null);
   if (!channel?.isSendable()) return;
 
-  const card = noPingCard(
-    makeInfoCard("🗑️ Booster Role Removed", [
-      `**Owner** <@${record.ownerId}>`,
-      `**Role** ${roleName}`,
-      `**Reason** ${reason}`,
-    ]),
-  );
+  const card = makeInfoCard("🗑️ Booster Role Removed", [
+    `**Owner** <@${record.ownerId}>`,
+    `**Role** ${roleName}`,
+    `**Reason** ${reason}`,
+  ]);
   await channel.send(cardCreateOptions(card)).catch(() => undefined);
 }
 

@@ -1,4 +1,5 @@
-import { type ModuleServices, readTypedConfig } from "@lumi/module-kit";
+import { defineConfig } from "@lumi/addon-kit";
+import type { ModuleServices } from "@lumi/module-kit";
 import { z } from "zod";
 
 export const ConfigKey = "dragme-config";
@@ -11,11 +12,19 @@ export const ConfigSchema = z.object({
 
 export type DragmeConfig = z.infer<typeof ConfigSchema>;
 
+export const Config = defineConfig({ key: ConfigKey, schema: ConfigSchema });
+
 export async function getConfig(
   services: ModuleServices,
   guildId: string,
 ): Promise<DragmeConfig> {
-  return readTypedConfig(services, ConfigSchema, ConfigKey, guildId, {
-    fallback: ConfigSchema.parse({}),
-  });
+  try {
+    return await Config.get(services, guildId);
+  } catch (error) {
+    services.observability.logger.warn("dragme config read failed", {
+      guildId,
+      error,
+    });
+    return ConfigSchema.parse({});
+  }
 }

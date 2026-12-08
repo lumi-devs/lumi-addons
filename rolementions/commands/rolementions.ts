@@ -1,11 +1,12 @@
+import { hasPermit } from "@lumi/addon-kit";
 import {
   type CommandDefinition,
-  hasPermitAccess,
   type ModuleServices,
   requireGuild,
   requireGuildId,
 } from "@lumi/module-kit";
 import {
+  type CardReply,
   ephemeralCard,
   formatTimestamp,
   makeErrorCard,
@@ -31,8 +32,9 @@ import {
   getBlock,
   getRoleDailyCounts,
   getTodayCounts,
+  getTodayRankedMentions,
   listBlocks,
-  mentionsKey,
+  mentionCounterKey,
   utcDayKey,
 } from "../data.js";
 import {
@@ -52,8 +54,8 @@ async function requireMod(
   services: ModuleServices,
 ): Promise<boolean> {
   if (
-    (await hasPermitAccess(services, interaction, "admin.rolementions")) ||
-    (await hasPermitAccess(services, interaction, "mod.rolementions"))
+    (await hasPermit(services, interaction, "admin.rolementions")) ||
+    (await hasPermit(services, interaction, "mod.rolementions"))
   ) {
     return true;
   }
@@ -72,7 +74,7 @@ async function requireAdmin(
   interaction: ChatInputCommandInteraction,
   services: ModuleServices,
 ): Promise<boolean> {
-  if (await hasPermitAccess(services, interaction, "admin.rolementions")) {
+  if (await hasPermit(services, interaction, "admin.rolementions")) {
     return true;
   }
   await interaction.reply(
@@ -86,6 +88,14 @@ async function requireAdmin(
   return false;
 }
 
+function emptyTodayCard(config: RoleMentionsConfig): CardReply {
+  const body = ["No role mentions have been recorded today."];
+  if (!config.analyticsEnabled) {
+    body.push("Analytics is currently disabled in the module config.");
+  }
+  return makeInfoCard("📊 Role Mentions Today", body);
+}
+
 async function showTop(
   interaction: ChatInputCommandInteraction,
   services: ModuleServices,
@@ -93,30 +103,15 @@ async function showTop(
   config: RoleMentionsConfig,
 ): Promise<void> {
   const limit = interaction.options.getInteger("limit") ?? 15;
-  const counts = await getTodayCounts(services, guild.id);
-  const entries = [...counts.entries()]
-    .map(([roleId, count]) => ({
-      roleId,
-      roleName: guild.roles.cache.get(roleId)?.name ?? null,
-      count,
-    }))
-    .sort(
-      (a, b) => b.count - a.count || a.roleId.localeCompare(b.roleId),
-    );
+  const entries = await getTodayRankedMentions(services, guild);
+  if (entries.length === 0) {
+    await interaction.reply(ephemeralCard(emptyTodayCard(config)));
+    return;
+  }
   const totalMentions = entries.reduce(
     (sum, entry) => sum + entry.count,
     0,
   );
-  if (entries.length === 0) {
-    const body = ["No role mentions have been recorded today."];
-    if (!config.analyticsEnabled) {
-      body.push("Analytics is currently disabled in the module config.");
-    }
-    await interaction.reply(
-      ephemeralCard(makeInfoCard("📊 Role Mentions Today", body)),
-    );
-    return;
-  }
   await interaction.reply(
     ephemeralCard(
       buildTopStatsCard({
@@ -172,16 +167,11 @@ async function resetCounters(
   guild: Guild,
 ): Promise<void> {
   const counts = await getTodayCounts(services, guild.id);
-  const moduleName = services.moduleName ?? ModuleName;
-  const key = mentionsKey(utcDayKey());
+  const scope = services.data.custom("mentions", guild.id);
+  const day = utcDayKey();
   await Promise.all(
     [...counts.keys()].map((roleId) =>
-      services.helpers.moduleData.delete(
-        guild.id,
-        moduleName,
-        roleId,
-        key,
-      ),
+      scope.delete(mentionCounterKey(day, roleId)),
     ),
   );
   await interaction.reply(
@@ -219,28 +209,12 @@ async function showStats(
     return;
   }
 
-  const counts = await getTodayCounts(services, guild.id);
-  if (counts.size === 0) {
-    const body = ["No role mentions have been recorded today."];
-    if (!config.analyticsEnabled) {
-      body.push("Analytics is currently disabled in the module config.");
-    }
-    await interaction.reply(
-      ephemeralCard(makeInfoCard("📊 Role Mentions Today", body)),
-    );
+  const entries = await getTodayRankedMentions(services, guild);
+  if (entries.length === 0) {
+    await interaction.reply(ephemeralCard(emptyTodayCard(config)));
     return;
   }
 
-  const entries = [...counts.entries()]
-    .map(([roleId, count]) => ({
-      roleId,
-      roleName: guild.roles.cache.get(roleId)?.name ?? null,
-      count,
-    }))
-    .sort(
-      (a, b) =>
-        b.count - a.count || a.roleId.localeCompare(b.roleId),
-    );
   const totalMentions = entries.reduce(
     (sum, entry) => sum + entry.count,
     0,
@@ -598,10 +572,18 @@ export const rolementionsCommand: CommandDefinition = {
       interaction,
       "This command only works inside a server.",
     );
-    const guildId = requireGuildId(
-      interaction,
-      "This command only works inside a server.",
-    );
+    const guildId = requireGuildId(interaction.guildId);
+    if (!guildId) {
+      await interaction.reply(
+        ephemeralCard(
+          makeErrorCard(
+            "Server Only",
+            "This command only works inside a server.",
+          ),
+        ),
+      );
+      return;
+    }
     if (!services.modules.isEnabled(guildId, ModuleName)) {
       await interaction.reply(
         ephemeralCard(

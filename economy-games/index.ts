@@ -1,9 +1,8 @@
-import {
-  defineModule,
-  type ListenerDefinition,
-  type ModuleDefinition,
-  type ModuleServices,
-  type TaskDefinition,
+import { defineAddon, deleteGuildUserData } from "@lumi/addon-kit";
+import type {
+  ListenerDefinition,
+  ModuleDefinition,
+  ModuleServices,
 } from "@lumi/module-kit";
 import type { Interaction } from "discord.js";
 import {
@@ -19,11 +18,8 @@ import {
 } from "./commands/grind.js";
 import { rouletteCommand } from "./commands/roulette.js";
 import { shopCommand } from "./commands/shop.js";
-import {
-  ConfigSchema,
-  ModuleName,
-  sweepBlackjacks,
-} from "./data.js";
+import { ConfigSchema, ModuleName } from "./data.js";
+import { migrateLegacyStock } from "./migration.js";
 
 const interactionListener: ListenerDefinition = {
   event: "interactionCreate",
@@ -42,21 +38,7 @@ const interactionListener: ListenerDefinition = {
   },
 };
 
-const blackjackSweepTask: TaskDefinition = {
-  name: "blackjack-sweep",
-  cron: "*/5 * * * *",
-  timezone: "UTC",
-  async handler(services) {
-    const expired = await sweepBlackjacks(services);
-    if (expired > 0) {
-      services.observability.logger.info("Forfeited expired blackjack games", {
-        expired,
-      });
-    }
-  },
-};
-
-const moduleDefinition: ModuleDefinition = defineModule({
+const moduleDefinition: ModuleDefinition = defineAddon({
   name: ModuleName,
   displayName: "Economy Games",
   emoji: "🎰",
@@ -70,36 +52,16 @@ const moduleDefinition: ModuleDefinition = defineModule({
       guildId: string,
       userId: string,
     ) {
-      const [records, economy] = await Promise.all([
-        services.helpers.moduleData.list({
-          guildId,
-          moduleName: ModuleName,
-          targetId: userId,
-        }),
-        services.helpers.economy.exportUserData(guildId, userId),
-      ]);
-      return { records, economy };
+      const page = await services.data.member(guildId, userId).list();
+      return { records: page.rows };
     },
     async deleteUserData(
       services: ModuleServices,
       guildId: string,
       userId: string,
     ) {
-      const [records, economy] = await Promise.all([
-        services.helpers.moduleData.deleteForGuildUser(
-          guildId,
-          ModuleName,
-          userId,
-        ),
-        services.helpers.economy.deleteUserData(guildId, userId),
-      ]);
-      return {
-        deleted: records + (economy.deleted ?? 0),
-        ...(economy.anonymised === undefined
-          ? {}
-          : { anonymised: economy.anonymised }),
-        notes: [...(economy.notes ?? []), `moduleData=${records}`],
-      };
+      const { deleted } = await deleteGuildUserData(services, guildId, userId);
+      return { deleted };
     },
   },
   commands: [
@@ -113,11 +75,10 @@ const moduleDefinition: ModuleDefinition = defineModule({
     shopCommand,
   ],
   listeners: [interactionListener],
-  tasks: [blackjackSweepTask],
-  async onLoad() {
-    return [];
+  tasks: [],
+  async onReady(services) {
+    await migrateLegacyStock(services);
   },
-  async onUnload() {},
 });
 
 export default moduleDefinition;

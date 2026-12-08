@@ -1,6 +1,6 @@
+import { hasPermit } from "@lumi/addon-kit";
 import {
   type CommandDefinition,
-  hasPermitAccess,
   type ModuleServices,
   requireGuild,
 } from "@lumi/module-kit";
@@ -20,7 +20,7 @@ async function hasAdminAccess(
   if (interaction.memberPermissions?.has(PermissionFlagsBits.ManageGuild)) {
     return true;
   }
-  return hasPermitAccess(services, interaction, "admin.promoter");
+  return hasPermit(services, interaction, "admin.promoter");
 }
 
 async function hasModAccess(
@@ -28,7 +28,7 @@ async function hasModAccess(
   services: ModuleServices,
 ): Promise<boolean> {
   if (await hasAdminAccess(interaction, services)) return true;
-  return hasPermitAccess(services, interaction, "mod.promoter");
+  return hasPermit(services, interaction, "mod.promoter");
 }
 
 export const promoterCommand: CommandDefinition = {

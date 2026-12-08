@@ -1,12 +1,16 @@
-import { defineListener } from "@lumi/module-kit";
-import { Events } from "discord.js";
+import type { ListenerDefinition, ModuleServices } from "@lumi/module-kit";
+import { Events, type ThreadChannel } from "discord.js";
 import { getConfig } from "../config.js";
-import { ModuleName, StateKey } from "../constants.js";
-import type { ThreadState } from "../state.js";
+import { ModuleName } from "../constants.js";
+import { type ThreadState, writeThreadState } from "../state.js";
 
-export const threadCreateListener = defineListener({
+export const threadCreateListener: ListenerDefinition = {
   event: Events.ThreadCreate,
-  async handler(thread, _newlyCreated, services) {
+  async handler(
+    thread: ThreadChannel,
+    _newlyCreated: boolean,
+    services: ModuleServices,
+  ) {
     const guildId = thread.guildId;
     if (!guildId) return;
     if (!services.modules.isEnabled(guildId, ModuleName)) return;
@@ -25,13 +29,13 @@ export const threadCreateListener = defineListener({
       createdAt,
     };
 
-    await services.helpers.moduleData
-      .set(guildId, ModuleName, thread.id, StateKey, state)
-      .catch((error: unknown) => {
+    await writeThreadState(services, guildId, thread.id, state).catch(
+      (error: unknown) => {
         services.observability.logger.warn(
           "thread-cleaner failed to track thread",
           { guildId, threadId: thread.id, error },
         );
-      });
+      },
+    );
   },
-});
+};

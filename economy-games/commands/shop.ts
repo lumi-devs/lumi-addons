@@ -3,6 +3,7 @@ import {
   requireGuild,
   requireGuildId,
   withKeyLock,
+  withTryKeyLock,
 } from "@lumi/module-kit";
 import {
   ephemeralCard,
@@ -25,7 +26,6 @@ import {
   LockTtlMs,
   listInventory,
   listSold,
-  ModuleName,
   parseShopItems,
   releaseStock,
   reserveStock,
@@ -34,8 +34,8 @@ import {
   rollConsumableReward,
   toggleRole,
   userLockKey,
-  withLock,
 } from "../data.js";
+import { economyLedger } from "../economy.js";
 import { inventoryCard, shopViewCard } from "../ui.js";
 
 const ShopPageSize = 10;
@@ -113,11 +113,11 @@ export const shopCommand: CommandDefinition = {
     ),
   guildOnly: true,
   async execute(interaction, services) {
-    const guildId = requireGuildId(interaction);
-    if (!services.modules.isEnabled(guildId, ModuleName)) {
+    const guildId = requireGuildId(interaction.guildId);
+    if (!guildId) {
       await interaction.reply(
         ephemeralCard(
-          makeErrorCard("Module Disabled", "Economy Games is disabled here."),
+          makeErrorCard("Server Only", "The shop only works inside a server."),
         ),
       );
       return;
@@ -171,6 +171,7 @@ export const shopCommand: CommandDefinition = {
       }
 
       const price = BigInt(item.price);
+      const ledger = economyLedger(services);
       type BuyOutcome =
         | { kind: "sold_out" }
         | { kind: "insufficient" }
@@ -192,14 +193,9 @@ export const shopCommand: CommandDefinition = {
 
           let paid: boolean;
           try {
-            paid = await services.helpers.economy.debit(
-              guildId,
-              userId,
-              price,
-              {
-                ledger: { type: "shop_purchase", description: item.name },
-              },
-            );
+            paid = await ledger.debit(guildId, userId, price, {
+              ledger: { type: "shop_purchase", description: item.name },
+            });
           } catch (error) {
             await releaseStock(services, guildId, item.name, item.stock);
             throw error;
@@ -220,7 +216,7 @@ export const shopCommand: CommandDefinition = {
             );
           } catch (error) {
             await releaseStock(services, guildId, item.name, item.stock);
-            await services.helpers.economy
+            await ledger
               .refund(guildId, userId, price, {
                 type: "shop_refund",
                 description: "Failed shop purchase refund",
@@ -345,7 +341,8 @@ export const shopCommand: CommandDefinition = {
         return;
       }
 
-      const used = await withLock(
+      const ledger = economyLedger(services);
+      const attempt = await withTryKeyLock(
         services,
         userLockKey(`shop-use:${item.key}`, guildId, userId),
         LockTtlMs,
@@ -362,17 +359,12 @@ export const shopCommand: CommandDefinition = {
             reward = rollConsumableReward(config);
             if (reward > 0n) {
               try {
-                await services.helpers.economy.credit(
-                  guildId,
-                  userId,
-                  reward,
-                  {
-                    ledger: {
-                      type: "shop_use_reward",
-                      description: item.name,
-                    },
+                await ledger.credit(guildId, userId, reward, {
+                  ledger: {
+                    type: "shop_use_reward",
+                    description: item.name,
                   },
-                );
+                });
               } catch (error) {
                 await addInventory(
                   services,
@@ -389,7 +381,7 @@ export const shopCommand: CommandDefinition = {
         },
       );
 
-      if (!used) {
+      if (!attempt.acquired) {
         await interaction.editReply(
           ephemeralCard(
             makeErrorCard("Shop", "That item is already being used."),
@@ -397,6 +389,7 @@ export const shopCommand: CommandDefinition = {
         );
         return;
       }
+      const used = attempt.result;
       if (used.kind === "none") {
         await interaction.editReply(
           ephemeralCard(

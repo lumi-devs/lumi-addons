@@ -3,6 +3,7 @@ import {
   type CommandDefinition,
   type ModuleServices,
   requireGuildId,
+  withTryKeyLock,
 } from "@lumi/module-kit";
 import { ephemeralCard, makeErrorCard, makeInfoCard } from "@lumi/ui";
 import {
@@ -31,8 +32,8 @@ import {
   takeBlackjack,
   userLockKey,
   validateBet,
-  withLock,
 } from "../data.js";
+import { economyLedger } from "../economy.js";
 import { blackjackCard, blackjackSettlementCard } from "../ui.js";
 
 type StartResult =
@@ -62,11 +63,11 @@ export const blackjackCommand: CommandDefinition = {
     ),
   guildOnly: true,
   async execute(interaction, services) {
-    const guildId = requireGuildId(interaction);
-    if (!services.modules.isEnabled(guildId, ModuleName)) {
+    const guildId = requireGuildId(interaction.guildId);
+    if (!guildId) {
       await interaction.reply(
         ephemeralCard(
-          makeErrorCard("Module Disabled", "Economy Games is disabled here."),
+          makeErrorCard("Server Only", "Blackjack only works inside a server."),
         ),
       );
       return;
@@ -89,7 +90,8 @@ export const blackjackCommand: CommandDefinition = {
     }
 
     const userId = interaction.user.id;
-    const result = await withLock(
+    const ledger = economyLedger(services);
+    const attempt = await withTryKeyLock(
       services,
       userLockKey("blackjack", guildId, userId),
       LockTtlMs,
@@ -101,17 +103,12 @@ export const blackjackCommand: CommandDefinition = {
         }
 
         const wager = BigInt(bet);
-        const paid = await services.helpers.economy.debit(
-          guildId,
-          userId,
-          wager,
-          {
-            ledger: {
-              type: "blackjack_bet",
-              description: "Blackjack bet",
-            },
+        const paid = await ledger.debit(guildId, userId, wager, {
+          ledger: {
+            type: "blackjack_bet",
+            description: "Blackjack bet",
           },
-        );
+        });
         if (!paid) return { kind: "insufficient" };
 
         try {
@@ -140,7 +137,7 @@ export const blackjackCommand: CommandDefinition = {
           await saveBlackjack(services, guildId, state);
           return { kind: "playing", state };
         } catch (error) {
-          await services.helpers.economy
+          await ledger
             .refund(guildId, userId, wager, {
               type: "blackjack_refund",
               description: "Failed blackjack deal refund",
@@ -151,7 +148,7 @@ export const blackjackCommand: CommandDefinition = {
       },
     );
 
-    if (!result) {
+    if (!attempt.acquired) {
       await interaction.editReply(
         ephemeralCard(
           makeErrorCard("Blackjack", "The table is busy. Try again."),
@@ -160,6 +157,7 @@ export const blackjackCommand: CommandDefinition = {
       return;
     }
 
+    const result = attempt.result;
     switch (result.kind) {
       case "busy":
         await interaction.editReply(
@@ -246,7 +244,7 @@ export async function handleBlackjackButton(
   await interaction.deferUpdate();
 
   const config = await getConfig(services, guildId);
-  const outcome = await withLock(
+  const attempt = await withTryKeyLock(
     services,
     userLockKey("blackjack", guildId, userId),
     LockTtlMs,
@@ -295,7 +293,7 @@ export async function handleBlackjackButton(
     },
   );
 
-  if (!outcome) {
+  if (!attempt.acquired) {
     await interaction.followUp(
       ephemeralCard(
         makeErrorCard("Blackjack", "That action is already processing."),
@@ -304,6 +302,7 @@ export async function handleBlackjackButton(
     return;
   }
 
+  const outcome = attempt.result;
   switch (outcome.kind) {
     case "missing":
       await interaction.followUp(

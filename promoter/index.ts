@@ -16,6 +16,7 @@ import {
 import { promoterCommand } from "./commands/promoter.js";
 import {
   ConfigSchema,
+  clearGranted,
   describeSignals,
   getConfig,
   getGranted,
@@ -35,13 +36,23 @@ import {
   unreadableCard,
 } from "./ui.js";
 
+function presenceSignature(presence: Presence): string {
+  const activities = presence.activities.map(
+    (activity) => `${activity.type}:${activity.name}:${activity.state ?? ""}:${activity.details ?? ""}`,
+  );
+  return `${presence.status}|${activities.join("|")}`;
+}
+
 const presenceListener: ListenerDefinition = {
   event: "presenceUpdate",
   async handler(
-    _oldPresence: Presence | null,
+    oldPresence: Presence | null,
     newPresence: Presence,
     services: ModuleServices,
   ) {
+    if (oldPresence && presenceSignature(oldPresence) === presenceSignature(newPresence)) {
+      return;
+    }
     const guild = newPresence.guild;
     if (!guild) return;
     if (newPresence.user?.bot) return;
@@ -197,12 +208,7 @@ const promoterModule = defineModule({
   permitNodes: ["mod.promoter", "admin.promoter"],
   dataLifecycle: {
     async exportUserData(services, guildId, userId) {
-      return services.helpers.moduleData.list({
-        guildId,
-        moduleName: ModuleName,
-        targetId: userId,
-        key: "granted",
-      });
+      return { granted: await getGranted(services, guildId, userId) };
     },
     async deleteUserData(services, guildId, userId) {
       const notes: string[] = [];
@@ -232,12 +238,7 @@ const promoterModule = defineModule({
           }
         }
       }
-      const deleted = await services.helpers.moduleData.delete(
-        guildId,
-        ModuleName,
-        userId,
-        "granted",
-      );
+      const deleted = await clearGranted(services, guildId, userId);
       return { deleted, notes };
     },
   },

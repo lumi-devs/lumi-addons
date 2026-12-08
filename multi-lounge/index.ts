@@ -35,7 +35,7 @@ const reconcileTask: TaskDefinition = {
   async handler(services) {
     for (const guild of services.client.guilds.cache.values()) {
       if (!services.modules.isEnabled(guild.id, ModuleName)) continue;
-      const release = await services.helpers.cache
+      const release = await services.locks
         .takeLock(`${ModuleName}:reconcile:${guild.id}`, 120_000)
         .catch(() => null);
       if (!release) continue;

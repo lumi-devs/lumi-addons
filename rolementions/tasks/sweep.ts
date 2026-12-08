@@ -1,6 +1,6 @@
 import {
-  mapWithConcurrency,
   type ModuleServices,
+  mapWithConcurrency,
   type TaskDefinition,
 } from "@lumi/module-kit";
 import { ModuleName, readConfig } from "../config.js";

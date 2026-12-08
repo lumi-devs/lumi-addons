@@ -2,7 +2,6 @@ import { randomBytes } from "node:crypto";
 import {
   type CommandDefinition,
   requireGuild,
-  requireGuildId,
   resolveBotMember,
   resolveMember,
   withKeyLock,
@@ -54,10 +53,7 @@ export const dragmeCommand: CommandDefinition = {
       interaction,
       "Drag requests only work in servers.",
     );
-    const guildId = requireGuildId(
-      interaction,
-      "Drag requests only work in servers.",
-    );
+    const guildId = guild.id;
 
     if (!services.modules.isEnabled(guildId, ModuleName)) {
       await interaction.reply(

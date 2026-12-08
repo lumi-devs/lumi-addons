@@ -8,7 +8,7 @@ import {
 
 export { resolveManageableRole };
 
-import { type CardReply, noPingCard } from "@lumi/ui";
+import type { CardReply } from "@lumi/ui";
 import type { Guild, Role } from "discord.js";
 import { ModuleName } from "./config.js";
 import {
@@ -33,7 +33,11 @@ async function sendLog(
     .fetch(channelId)
     .catch(() => null);
   if (!channel?.isSendable()) return;
-  await channel.send(noPingCard(card)).catch(() => undefined);
+  await channel.send(card).catch(() => undefined);
+}
+
+function blockLockKey(guildId: string, roleId: string): string {
+  return `${ModuleName}:lock:block:${guildId}:${roleId}`;
 }
 
 export type RoleCheck =
@@ -131,7 +135,7 @@ export async function applyBlock(
   manual: boolean,
   logChannelId: string | null,
 ): Promise<BlockApplyOutcome> {
-  return withKeyLock(services, `${ModuleName}:lock:block:${guild.id}:${roleId}`, async () => {
+  return withKeyLock(services, blockLockKey(guild.id, roleId), async () => {
     const existing = await getBlock(services, guild.id, roleId);
     if (existing) {
       if (existing.expiresAt > Date.now()) {
@@ -225,7 +229,7 @@ export async function restoreBlock(
   reason: "expired" | "manual",
   logChannelId: string | null,
 ): Promise<RestoreOutcome> {
-  return withKeyLock(services, `${ModuleName}:lock:block:${guild.id}:${block.roleId}`, () =>
+  return withKeyLock(services, blockLockKey(guild.id, block.roleId), () =>
     restoreBlockLocked(services, guild, block, reason, logChannelId),
   );
 }
@@ -236,7 +240,7 @@ export async function reconcileBlock(
   block: BlockRecord,
   logChannelId: string | null,
 ): Promise<void> {
-  await withKeyLock(services, `${ModuleName}:lock:block:${guild.id}:${block.roleId}`, async () => {
+  await withKeyLock(services, blockLockKey(guild.id, block.roleId), async () => {
     const fresh = await getBlock(services, guild.id, block.roleId);
     if (!fresh) return;
 

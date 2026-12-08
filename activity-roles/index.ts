@@ -1,13 +1,8 @@
-import {
-  defineModule,
-  type ModuleDefinition,
-} from "@lumi/module-kit";
+import { defineAddon } from "@lumi/addon-kit";
+import type { ModuleDefinition } from "@lumi/module-kit";
 import { z } from "zod";
 import { activityRolesCommand } from "./commands/activityroles.js";
-import {
-  invalidateGrantedCache,
-  ModuleName,
-} from "./data.js";
+import { clearGranted, getGranted, ModuleName } from "./data.js";
 import { memberAddListener } from "./listeners/member-add.js";
 import { memberRemoveListener } from "./listeners/member-remove.js";
 import { memberUpdateListener } from "./listeners/member-update.js";
@@ -17,7 +12,7 @@ import { sweepTask } from "./tasks/sweep.js";
 
 const ConfigSchema = z.object({});
 
-const activityRolesModule: ModuleDefinition = defineModule({
+const activityRolesModule: ModuleDefinition = defineAddon({
   name: ModuleName,
   displayName: "Activity Roles",
   emoji: "🎮",
@@ -27,18 +22,10 @@ const activityRolesModule: ModuleDefinition = defineModule({
   config: ConfigSchema,
   dataLifecycle: {
     async exportUserData(services, guildId, userId) {
-      return services.helpers.moduleData.list({
-        guildId,
-        moduleName: ModuleName,
-        targetId: userId,
-      });
+      return getGranted(services, guildId, userId);
     },
     async deleteUserData(services, guildId, userId) {
-      const deleted = await services.helpers.moduleData.deleteForUser(
-        ModuleName,
-        userId,
-      );
-      await invalidateGrantedCache(services, guildId, userId);
+      const deleted = await clearGranted(services, guildId, userId);
       return { deleted };
     },
   },

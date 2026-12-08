@@ -18,10 +18,11 @@ import {
 const memberUpdateListener: ListenerDefinition = {
   event: "guildMemberUpdate",
   async handler(
-    _oldMember: GuildMember | PartialGuildMember,
+    oldMember: GuildMember | PartialGuildMember,
     newMember: GuildMember,
     services: ModuleServices,
   ) {
+    if (!memberStateChanged(oldMember, newMember)) return;
     const guild = newMember.guild;
     const guildId = guild.id;
     if (!services.modules.isEnabled(guildId, ModuleName)) return;
@@ -105,3 +106,20 @@ const memberUpdateListener: ListenerDefinition = {
 };
 
 export default memberUpdateListener;
+
+function memberStateChanged(
+  oldMember: GuildMember | PartialGuildMember,
+  newMember: GuildMember,
+): boolean {
+  if (oldMember.partial || newMember.partial) return true;
+  if (oldMember.nickname !== newMember.nickname) return true;
+  if (oldMember.premiumSince?.getTime() !== newMember.premiumSince?.getTime()) {
+    return true;
+  }
+  if (oldMember.user.username !== newMember.user.username) return true;
+  if (oldMember.roles.cache.size !== newMember.roles.cache.size) return true;
+  for (const roleId of newMember.roles.cache.keys()) {
+    if (!oldMember.roles.cache.has(roleId)) return true;
+  }
+  return false;
+}

@@ -154,16 +154,11 @@ export function buildOwnerPanel(
     ),
   ];
 
-  return makeCard(
-    role.color === 0 ? undefined : role.color,
-    "🎨 Your Booster Role",
-    body,
-    {
-      subtitle: "Your personal booster reward",
-      separatorAboveActionRows: true,
-      actionRows: actions,
-    },
-  );
+  return makeInfoCard("🎨 Your Booster Role", body, {
+    subtitle: "Your personal booster reward",
+    separatorAboveActionRows: true,
+    actionRows: actions,
+  });
 }
 
 export function buildSharedPanel(

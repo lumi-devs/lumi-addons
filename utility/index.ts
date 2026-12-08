@@ -1,4 +1,5 @@
-import { defineModule, type ModuleDefinition } from "@lumi/module-kit";
+import { defineAddon } from "@lumi/addon-kit";
+import type { ModuleDefinition } from "@lumi/module-kit";
 import { z } from "zod";
 import { stealCommand } from "./commands/steal.js";
 import { translateCommand } from "./commands/translate.js";
@@ -7,7 +8,7 @@ const ModuleName = "utility";
 
 const ConfigSchema = z.object({});
 
-const module: ModuleDefinition = defineModule({
+const module: ModuleDefinition = defineAddon({
   name: ModuleName,
   displayName: "Utility",
   emoji: "⚙️",

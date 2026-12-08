@@ -4,7 +4,6 @@ import { ephemeralCard, makeErrorCard } from "@lumi/ui";
 import { MessageFlags, SlashCommandBuilder } from "discord.js";
 import { translationCard } from "../ui.js";
 
-const ModuleName = "utility";
 const DEFAULT_TARGET = "en";
 const MAX_INPUT_LENGTH = 2000;
 const MAX_OUTPUT_LENGTH = 3800;
@@ -159,15 +158,23 @@ export async function translateText(
   cache?: ModuleServices["cache"],
   fetcher: typeof fetchTranslation = fetchTranslation,
 ): Promise<{ ok: true; value: Translation } | { ok: false; error: string }> {
+  if (!cache) return fetcher(text, target);
   const key = translationCacheKey(target, text);
-  if (cache) {
-    const cached = await cache.get<Translation>(key).catch(() => null);
-    if (isCachedTranslation(cached)) {
-      return { ok: true, value: cached };
-    }
-  }
+  let failure: string | null = null;
+  const cached = await cache
+    .getOrLoad<Translation>(key, CACHE_TTL_MS, async () => {
+      const result = await fetcher(text, target);
+      if (!result.ok) {
+        failure = result.error;
+        return null;
+      }
+      return result.value;
+    })
+    .catch(() => null);
+  if (failure !== null) return { ok: false, error: failure };
+  if (isCachedTranslation(cached)) return { ok: true, value: cached };
   const result = await fetcher(text, target);
-  if (result.ok && cache) {
+  if (result.ok) {
     await cache.set(key, result.value, CACHE_TTL_MS).catch(() => undefined);
   }
   return result;
@@ -190,15 +197,6 @@ export const translateCommand: CommandDefinition = {
         .setRequired(false),
     ),
   async execute(interaction, services) {
-    const guildId = interaction.guildId;
-    if (guildId && !services.modules.isEnabled(guildId, ModuleName)) {
-      await interaction.reply(
-        ephemeralCard(
-          makeErrorCard("Module Disabled", "The Utility module is disabled in this server."),
-        ),
-      );
-      return;
-    }
     const rawText = interaction.options.getString("text", true).trim();
     if (!rawText) {
       await interaction.reply(

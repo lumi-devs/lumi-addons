@@ -9,7 +9,7 @@ Machine-optimized specification for AI agents operating in `lumi-addons` (Lumi v
 
 ```
 <addon-name>/
-  manifest.json      # required: discovery metadata (apiVersion: 2)
+  manifest.json      # required: discovery metadata (apiVersion: 3)
   index.ts           # required: default export defineModule({...})
   commands/          # optional: SlashCommandBuilder + execute()
   listeners/         # optional: defineListener({ event, handler })
@@ -42,7 +42,7 @@ Override checkout path with `LUMI_PATH=/path/to/lumi-v2`.
 
 ```json
 {
-  "apiVersion": 2,
+  "apiVersion": 3,
   "name": "example",
   "displayName": "Example",
   "emoji": "✨",
@@ -54,38 +54,36 @@ Override checkout path with `LUMI_PATH=/path/to/lumi-v2`.
   "configFields": [],
   "requirements": [],
   "conflicts": [],
-  "capabilities": [],
   "endUserDataStatement": "What is stored and why."
 }
 ```
 
 Constraints:
-- Required keys: `apiVersion` (`2`), `name`, `displayName`, `emoji`, `description` (<= 200 chars), `version` (semver `x.y.z`), `entry` (existing file), `endUserDataStatement`.
+- Required keys: `apiVersion` (`3`), `name`, `displayName`, `emoji`, `description` (<= 200 chars), `version` (semver `x.y.z`), `entry` (existing file), `endUserDataStatement`.
 - `name` MUST equal the addon directory name.
 - `supermodule` and `submodules` keys are forbidden.
 - `configFields[].key` MUST be a string matching a key in the module's zod `config` schema.
 - `category` values: `Utility`, `Community`, `Moderation`, `Security`, `Economy`, `Voice`, `Roles`.
 
-## 5. Module Entry (`index.ts`) & `@lumi/module-kit` Primitives
+## 5. Module Entry (`index.ts`) & `@lumi/addon-kit` Primitives
 
-Default export `defineModule({...})` from `@lumi/module-kit`.
-Required fields: `name`, `displayName`, `emoji`, `description`, `version`, `config`, `commands`, `listeners`, `tasks`, `onLoad`, `onUnload`.
-Optional fields: `dataLifecycle`, `components`, `rpcRoutes`, `permitNodes`, `onReady`, `onCommandError`, `dependencies`, `requirements`, `conflicts`.
-
-Use `@lumi/module-kit` primitives directly (never wrap or re-implement):
+Default export `defineAddon({...})` from `@lumi/addon-kit`.
+Required fields: `name`, `displayName`, `emoji`, `description`, `version`, `config`, `commands`, `listeners`, `tasks`.
+Optional fields: `onLoad`, `onUnload`, `dataLifecycle`, `components`, `rpcRoutes`, `permitNodes`, `onReady`, `onCommandError`, `dependencies`, `requirements`, `conflicts`.
+`onLoad` returns disposers; it may be omitted when there is nothing to register.
 
 - **Config:**
-  - `config` is a zod schema; resolve defaults via `schema.parse({})`.
-  - Read config: `readTypedConfig(services, schema, configKey, guildId, { fallback })` (uses `services.cache`).
-  - Invalidate config: `invalidateTypedConfig(services, configKey, guildId)`.
+  - `config` is a zod schema.
+  - `const Config = defineConfig({ key: ConfigKey, schema: ConfigSchema })` from `@lumi/addon-kit`.
+  - `await Config.get(services, guildId)` returns parsed config, falling back to schema defaults when the stored blob is missing or invalid.
+  - `await Config.save(services, guildId, value)` validates before writing.
 - **Guards & Permissions:**
-  - Guild-only commands/interactions: `requireGuild(interaction, message?)`, `requireGuildId(interaction, message?)`.
+  - Guild IDs: `requireGuildId(interaction.guildId)` returns `string | null`; handle `null`. `requireGuild(interaction)` throws.
   - ID validation: `isSnowflake(value)`.
-  - Permits: set `requiredPermit` on mod/admin commands; check `hasPermitAccess(services, interaction, node)` for subcommands/components. NEVER set `defaultMemberPermissions` on builders.
+  - Permits: set `requiredPermit` on mod/admin commands; check `hasPermit(services, interaction, node)` from `@lumi/addon-kit` for subcommands/components. NEVER set `defaultMemberPermissions` on builders.
   - Bot permissions: `findMissingPermissions(member, required)` from `@lumi/module-kit`.
-  - Role/member hierarchy: `resolveGuild`, `resolveMember`, `resolveBotMember`, `canManageMember(bot, target)`, `canManageRole(guild, role)`, `resolveManageableRole(guild, roleId)`.
+  - Role/member hierarchy: `canManageMember(guild, member)` and `canManageRole(guild, role)` return `{ ok, reason? }`; `resolveManageableRole(guild, roleId)` returns the role or a failure.
 - **Listeners & Components:**
-  - Typed listeners: `defineListener({ event, handler })`.
   - Component/modal routing: one `interactionCreate` listener (or `components`) filtered by customId prefix `${ModuleName}:`.
 - **Network & Concurrency:**
   - External images: `safeFetchImage(url, options?)` (SSRF-hardened, DNS-pinned, enforces `image/*`).
@@ -95,22 +93,25 @@ Use `@lumi/module-kit` primitives directly (never wrap or re-implement):
   - Recurring: `TaskDefinition` with 5-field cron + per-guild state guard.
   - One-shot: `services.scheduler`.
 - **Testing (`@lumi/module-kit/testing`):**
-  - `createMockModuleServices(overrides?)` for in-memory `ModuleServices`, `moduleData`, and `cache` mocks.
+  - `createMockModuleServices(overrides?)` for in-memory `ModuleServices` with `data`, `db` and `locks`.
 
-## 6. Data (`services.helpers.moduleData`) & Cache (`services.cache`)
+## 6. Data (`services.data`) & Cache (`services.cache`)
 
-All durable state MUST go through `services.helpers.moduleData` (Postgres + Redis) or `services.helpers.economy` (ledger-backed currency). No local files, no `data/` directory, no secrets.
+All durable state MUST go through `services.data` (Postgres + Redis). There is no `services.db` in an add-on: the repository layer is stripped at runtime. No local files, no `data/` directory, no secrets.
 
-### `moduleData` Methods
-`get`, `getMany`, `set`, `take`, `takeIf`, `delete`, `deleteTarget`, `deleteModule`, `deleteForUser`, `deleteForGuildUser`, `list`, `incr`, `incrBounded`, `count`.
+### Scopes and Methods
+Scopes: `guild(guildId)`, `member(guildId, userId)`, `user(userId)`, `channel(guildId, channelId)`,
+`role(guildId, roleId)`, `global()`, `custom(namespace, ...ids)`.
+
+Each accessor: `get`, `getMany`, `getOrDefault`, `set`, `delete`, `incr`, `incrBounded`, `take`,
+`takeIf`, `list`, `clear`, `withLock`.
 
 Rules:
-- `targetId`: entity ID (`userId`, `channelId`, `messageId`, or `"_"` for guild-wide).
-- `key`: record kind.
 - Expiring state: pass `{ ttlMs }` to `set`, `incr`, or `incrBounded` instead of manual timestamp expiry.
-- Atomic reads/counters: use `getMany` for batched keys, `incr` / `incrBounded` for counters, `take` for atomic read-and-delete, `takeIf(predicate)` for conditional atomic claims.
-- Collections: use `list({ prefix, limit })` with bounded pagination; never store unbounded arrays in a single record.
-- Locking (`@lumi/module-kit`): `set` has no CAS. Wrap read-modify-write sequences with:
+- Atomic reads/counters: `getMany` for batched keys, `incr` / `incrBounded` for counters, `take` for atomic read-and-delete, `takeIf(predicate)` for conditional atomic claims.
+- Collections: use `list({ prefix, limit })` with bounded pagination; it returns `{ rows, hasMore }`, not an array.
+- There is no cross-guild list. Iterate `client.guilds.cache` and read each guild's scope.
+- Locking: `set` has no CAS. Wrap read-modify-write sequences with:
   - `withKeyLock(services, key, task, opts?)`
   - `tryKeyLock(services, key, ttlMs)` / `withTryKeyLock(services, key, ttlMs, fn)` (non-blocking)
   - `withCoalescedKeyLock(key, input, fn, services?, ttlMs?)` (coalesce concurrent updates)
@@ -118,18 +119,21 @@ Rules:
   - Lock keys MUST be namespaced: `${ModuleName}:...`.
 
 ### `services.cache` (`NamespacedCache<unknown>`)
-Isolated L1 (in-memory) + L2 (Redis) cache per module:
-- Hot reads: `services.cache.get<T>(key)` or `services.cache.getOrLoad(key, ttlMs, loader, { negativeTtlMs })` (use `negativeTtlMs` to cache `null` misses).
+Isolated L1 (in-memory) + L2 (Redis) cache per module. The surface is `get`, `getOrLoad`, `set`,
+`delete`, `namespace`, `close`; `has`, `getMany`, `setMany` and `onInvalidate` are gone:
+- Hot reads: `services.cache.getOrLoad(key, ttlMs, loader, { negativeTtlMs })` (use `negativeTtlMs` to cache `null` misses).
 - Invalidation: call `services.cache.delete(...keys)` on every write/delete path.
 
 ### GDPR (`dataLifecycle`)
 Whenever user data is stored, implement `dataLifecycle.exportUserData` and `dataLifecycle.deleteUserData`:
-- Guild-scoped deletion: `moduleData.deleteForGuildUser(guildId, ModuleName, userId)`
-- Global deletion: `moduleData.deleteForUser(ModuleName, userId)`
+- Guild-scoped deletion: `deleteGuildUserData(services, guildId, userId)`
+- Global deletion: `deleteUserData(services, userId)`
+
+Both come from `@lumi/addon-kit`. They clear the member and user scopes for this add-on only.
 
 ## 7. UX Rules
 
-- Components V2 only via `@lumi/ui` card builders (`noPingCard` for public role/user mentions).
+- Components V2 only via `@lumi/ui` card builders. Every builder already sets `allowedMentions: { parse: [] }`; there is no separate no-ping wrapper.
 - Errors and permission denials MUST be ephemeral.
 - Interactive panels MUST embed the invoking `userId` in `customId` and reject other users.
 - Paginate long lists; format dates with Discord timestamps.

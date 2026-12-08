@@ -402,7 +402,13 @@ export const statusCommand: CommandDefinition = {
   guildOnly: true,
   ownerOnly: true,
   async execute(interaction, services) {
-    const guildId = requireGuildId(interaction);
+    const guildId = requireGuildId(interaction.guildId);
+    if (!guildId) {
+      await interaction.reply(
+        errorCard("Server Only", "This command can only be used in a server."),
+      );
+      return;
+    }
 
     if (!services.modules.isEnabled(guildId, ModuleName)) {
       await interaction.reply(

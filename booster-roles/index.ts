@@ -1,19 +1,23 @@
 import {
-  defineModule,
-  type ListenerDefinition,
-  type ModuleDefinition,
-  type ModuleServices,
+  defineAddon,
+  deleteGuildUserData,
+  deleteUserData,
+} from "@lumi/addon-kit";
+import type {
+  ListenerDefinition,
+  ModuleDefinition,
+  ModuleServices,
 } from "@lumi/module-kit";
 import type { Interaction } from "discord.js";
 import boosterRoleCommand from "./commands/boosterrole.js";
+import { ConfigSchema, getConfig, ModuleName, PermitNode } from "./config.js";
 import {
-  ConfigSchema,
-  getConfig,
-  ModuleName,
-  moduleNameOf,
-  PermitNode,
-} from "./config.js";
-import { getRoleById, getUserRoleIndex, type RoleRecord } from "./data.js";
+  getBlacklistRecord,
+  getRoleById,
+  getUserRoleIndex,
+  type RoleRecord,
+  removeBlacklist,
+} from "./data.js";
 import { IdPrefix } from "./ids.js";
 import { handleBoosterRoleInteraction } from "./interactions.js";
 import memberRemoveListener from "./listeners/member-remove.js";
@@ -36,7 +40,7 @@ const interactionListener: ListenerDefinition = {
   },
 };
 
-const boosterRolesModule: ModuleDefinition = defineModule({
+const boosterRolesModule: ModuleDefinition = defineAddon({
   name: ModuleName,
   displayName: "Booster Roles",
   emoji: "🎨",
@@ -46,11 +50,8 @@ const boosterRolesModule: ModuleDefinition = defineModule({
   config: ConfigSchema,
   dataLifecycle: {
     async exportUserData(services, guildId, userId) {
-      const entries = await services.helpers.moduleData.list({
-        guildId,
-        moduleName: moduleNameOf(services),
-        targetId: userId,
-      });
+      const entries = await services.data.member(guildId, userId).list();
+      const blacklist = await getBlacklistRecord(services, guildId, userId);
       const index = await getUserRoleIndex(services, guildId, userId);
       const roleIds = [...new Set([...index.owned, ...index.shared])];
       const roles: RoleRecord[] = [];
@@ -58,19 +59,27 @@ const boosterRolesModule: ModuleDefinition = defineModule({
         const record = await getRoleById(services, guildId, roleId);
         if (record) roles.push(record);
       }
-      return { entries, roles };
+      return { entries: entries.rows, blacklist, roles };
     },
     async deleteUserData(services, guildId, userId) {
-      const entries = await services.helpers.moduleData.list({
-        moduleName: moduleNameOf(services),
-        targetId: userId,
-        limit: 5_000,
-      });
       const guildIds = new Set<string>([guildId]);
-      for (const entry of entries) guildIds.add(entry.guildId);
+      for (const targetGuildId of services.client.guilds.cache.keys()) {
+        const indexPage = await services.data
+          .member(targetGuildId, userId)
+          .list({ limit: 1 });
+        const blacklist = await getBlacklistRecord(
+          services,
+          targetGuildId,
+          userId,
+        );
+        if (indexPage.rows.length > 0 || blacklist) {
+          guildIds.add(targetGuildId);
+        }
+      }
 
       let roles = 0;
       let shares = 0;
+      let records = 0;
       for (const targetGuildId of guildIds) {
         const config = await getConfig(services, targetGuildId);
         const result = await purgeUserRoles(
@@ -81,12 +90,15 @@ const boosterRolesModule: ModuleDefinition = defineModule({
         );
         roles += result.roles;
         shares += result.shares;
+        records += (
+          await deleteGuildUserData(services, targetGuildId, userId)
+        ).deleted;
+        if (await removeBlacklist(services, targetGuildId, userId)) {
+          records += 1;
+        }
       }
 
-      const records = await services.helpers.moduleData.deleteForUser(
-        moduleNameOf(services),
-        userId,
-      );
+      records += (await deleteUserData(services, userId)).deleted;
       return {
         deleted: roles + shares + records,
         notes: [

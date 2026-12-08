@@ -1,13 +1,21 @@
 import { describe, expect, it } from "bun:test";
-import type { ModuleServices } from "@lumi/module-kit";
-import { ChannelType, MessageFlags, type VoiceState } from "discord.js";
+import type {
+  ModuleServices,
+  ScopedDataAccessor,
+} from "@lumi/module-kit";
+import { createMockModuleServices } from "@lumi/module-kit/testing";
+import {
+  ChannelType,
+  type Client,
+  MessageFlags,
+  type VoiceState,
+} from "discord.js";
 import { loungeCommand } from "../commands/lounge.js";
 import {
   allBusy,
   getConfig,
   loungeName,
   type ManagedGroup,
-  ModuleName,
   nextFreeNumber,
   readStats,
   writeGroup,
@@ -66,55 +74,53 @@ function createMockGuild(options: {
   };
 }
 
-function createMockServices(options: {
-  config?: unknown;
-  configError?: Error;
-  withCache?: boolean;
-  moduleEnabled?: boolean;
-  guild?: ReturnType<typeof createMockGuild>;
-} = {}) {
-  const store = new Map<string, unknown>();
-  const cacheStore = new Map<string, unknown>();
-  const nxStore = new Set<string>();
-  let configReads = 0;
-  let listCalls = 0;
+function trackListCalls(services: ModuleServices) {
+  const calls: Parameters<ScopedDataAccessor["list"]>[0][] = [];
+  const guild = services.data.guild.bind(services.data);
+  services.data.guild = (guildId: string) => {
+    const scope = guild(guildId);
+    const list = scope.list.bind(scope);
+    scope.list = <T>(options?: Parameters<ScopedDataAccessor["list"]>[0]) => {
+      calls.push(options);
+      return list<T>(options);
+    };
+    return scope;
+  };
+  return calls;
+}
 
-  const keyOf = (guildId: string, targetId: string, key: string) =>
-    `${guildId}:${targetId}:${key}`;
-
-  const services = {
-    moduleName: ModuleName,
-    modules: {
-      isEnabled: () => options.moduleEnabled ?? true,
-    },
-    observability: {
-      logger: {
-        debug: () => undefined,
-        warn: () => undefined,
-        error: () => undefined,
-      },
-    },
-    moduleConfig: {
-      read: async () => {
-        configReads += 1;
+function createMockServices(
+  options: {
+    config?: unknown;
+    configError?: Error;
+    moduleEnabled?: boolean;
+    guild?: ReturnType<typeof createMockGuild>;
+  } = {},
+) {
+  const configStore = new Map<string, unknown>();
+  const services = createMockModuleServices({
+    modules: { isEnabled: () => options.moduleEnabled ?? true },
+    config: {
+      async get(guildId, key) {
         if (options.configError) throw options.configError;
-        return options.config ?? {};
+        return configStore.get(`${guildId}:${key}`) ?? options.config;
+      },
+      async set(guildId, key, value) {
+        configStore.set(`${guildId}:${key}`, value);
+      },
+      async getAll() {
+        return Object.fromEntries(configStore);
+      },
+      async update(guildId, key, updater) {
+        const scoped = `${guildId}:${key}`;
+        const next = updater(configStore.get(scoped));
+        configStore.set(scoped, next);
+        return next;
+      },
+      async reset(guildId, key) {
+        configStore.delete(`${guildId}:${key}`);
       },
     },
-    cache: options.withCache
-      ? {
-          getOrLoad: async (
-            key: string,
-            _ttlMs: number,
-            loader: () => Promise<unknown>,
-          ) => {
-            if (cacheStore.has(key)) return cacheStore.get(key);
-            const value = await loader();
-            cacheStore.set(key, value);
-            return value;
-          },
-        }
-      : undefined,
     client: {
       guilds: {
         cache: new Map(
@@ -123,74 +129,10 @@ function createMockServices(options: {
         fetch: async (id: string) =>
           options.guild?.id === id ? options.guild : null,
       },
-    },
-    helpers: {
-      cache: {
-        distributed: false,
-        takeLock: async () => async () => undefined,
-        setNx: async (key: string) => {
-          if (nxStore.has(key)) return false;
-          nxStore.add(key);
-          return true;
-        },
-        del: async (key: string) => {
-          nxStore.delete(key);
-        },
-      },
-      moduleData: {
-        get: async <T>(
-          guildId: string,
-          _moduleName: string,
-          targetId: string,
-          key: string,
-        ): Promise<T | null> => {
-          return (store.get(keyOf(guildId, targetId, key)) as T) ?? null;
-        },
-        set: async (
-          guildId: string,
-          _moduleName: string,
-          targetId: string,
-          key: string,
-          value: unknown,
-        ) => {
-          store.set(keyOf(guildId, targetId, key), value);
-        },
-        delete: async (
-          guildId: string,
-          _moduleName: string,
-          targetId: string,
-          key: string,
-        ) => {
-          return store.delete(keyOf(guildId, targetId, key)) ? 1 : 0;
-        },
-        list: async <T>(query: {
-          guildId: string;
-          targetId: string;
-          prefix?: string;
-        }) => {
-          listCalls += 1;
-          const prefix = `${query.guildId}:${query.targetId}:${query.prefix ?? ""}`;
-          const rows: Array<{ key: string; value: T }> = [];
-          for (const [fullKey, value] of store.entries()) {
-            if (fullKey.startsWith(prefix)) {
-              const key = fullKey.slice(
-                `${query.guildId}:${query.targetId}:`.length,
-              );
-              rows.push({ key, value: value as T });
-            }
-          }
-          return rows;
-        },
-      },
-    },
-  } as unknown as ModuleServices;
+    } as unknown as Partial<Client>,
+  });
 
-  return {
-    services,
-    store,
-    getConfigReads: () => configReads,
-    getListCalls: () => listCalls,
-  };
+  return { services };
 }
 
 describe("loungeName", () => {
@@ -265,9 +207,8 @@ describe("allBusy", () => {
 });
 
 describe("getConfig", () => {
-  it("caches config reads via readTypedConfig when services.cache is present", async () => {
-    const { services, getConfigReads } = createMockServices({
-      withCache: true,
+  it("reads config and dedupes base channel ids", async () => {
+    const { services } = createMockServices({
       config: {
         baseChannelIds: ["base-1", "base-1", "base-2"],
         busyThreshold: 3,
@@ -277,18 +218,23 @@ describe("getConfig", () => {
     const first = await getConfig(services, "guild-1");
     const second = await getConfig(services, "guild-1");
 
-    expect(getConfigReads()).toBe(1);
     expect(first?.baseChannelIds).toEqual(["base-1", "base-2"]);
     expect(first?.busyThreshold).toBe(3);
     expect(second).toEqual(first);
   });
 
-  it("returns null when config validation fails", async () => {
+  it("falls back to schema defaults for invalid config", async () => {
     const { services } = createMockServices({
       config: { busyThreshold: 0 },
     });
 
-    expect(await getConfig(services, "guild-1")).toBeNull();
+    expect(await getConfig(services, "guild-1")).toEqual({
+      baseChannelIds: [],
+      busyThreshold: 2,
+      maxExtras: 5,
+      nameTemplate: "Lounge {n}",
+      creationCooldownSeconds: 10,
+    });
   });
 
   it("returns null when config read throws", async () => {
@@ -312,7 +258,7 @@ describe("handleVoiceState", () => {
       channels: [base],
       createdTracker,
     });
-    const { services, store, getListCalls } = createMockServices({
+    const { services } = createMockServices({
       guild,
       config: {
         baseChannelIds: ["base-1"],
@@ -322,6 +268,7 @@ describe("handleVoiceState", () => {
         creationCooldownSeconds: 0,
       },
     });
+    const listCalls = trackListCalls(services);
 
     const movedTo: string[] = [];
     const oldState = { guild, channelId: null } as unknown as VoiceState;
@@ -344,11 +291,13 @@ describe("handleVoiceState", () => {
 
     await handleVoiceState(services, oldState, newState);
 
-    expect(getListCalls()).toBe(1);
+    expect(listCalls).toHaveLength(1);
     expect(createdTracker).toEqual([{ id: "created-1", name: "Lounge 1" }]);
     expect(movedTo).toEqual(["created-1"]);
 
-    const savedGroup = store.get("guild-1:_:group:base-1") as ManagedGroup;
+    const savedGroup = await services.data
+      .guild("guild-1")
+      .get<ManagedGroup>("group:base-1");
     expect(savedGroup).toEqual({
       baseId: "base-1",
       extras: [{ channelId: "created-1", number: 1 }],
@@ -381,7 +330,7 @@ describe("handleVoiceState", () => {
       channels: [base, extra1, extra2],
       createdTracker,
     });
-    const { services, store } = createMockServices({
+    const { services } = createMockServices({
       guild,
       config: {
         baseChannelIds: ["base-1"],
@@ -400,7 +349,6 @@ describe("handleVoiceState", () => {
       ],
     });
 
-    // User leaves extra-1 (now empty) while extra-2 remains occupied.
     await handleVoiceState(
       services,
       { guild, channelId: "extra-1" } as unknown as VoiceState,
@@ -408,14 +356,13 @@ describe("handleVoiceState", () => {
     );
 
     expect(deletedTracker).toEqual(["extra-1"]);
-    const groupAfterLeave = store.get(
-      "guild-1:_:group:base-1",
-    ) as ManagedGroup;
-    expect(groupAfterLeave.extras).toEqual([
+    const groupAfterLeave = await services.data
+      .guild("guild-1")
+      .get<ManagedGroup>("group:base-1");
+    expect(groupAfterLeave?.extras).toEqual([
       { channelId: "extra-2", number: 2 },
     ]);
 
-    // Next creation fills gap #1 rather than duplicating "Lounge 2".
     await handleVoiceState(
       services,
       { guild, channelId: null } as unknown as VoiceState,
@@ -461,10 +408,11 @@ describe("reconcileGuild", () => {
     const guild = createMockGuild({
       channels: [base1, extraActive, extraEmpty, orphanExtra],
     });
-    const { services, store, getListCalls } = createMockServices({
+    const { services } = createMockServices({
       guild,
       config: { baseChannelIds: ["base-1"] },
     });
+    const listCalls = trackListCalls(services);
 
     await writeGroup(services, "guild-1", {
       baseId: "base-1",
@@ -480,11 +428,15 @@ describe("reconcileGuild", () => {
 
     const totalExtras = await reconcileGuild(services, "guild-1");
 
-    expect(getListCalls()).toBe(1);
+    expect(listCalls).toHaveLength(1);
     expect(totalExtras).toBe(1);
     expect(deletedTracker).toEqual(["extra-orphan", "extra-2"]);
-    expect(store.get("guild-1:_:group:removed-base")).toBeUndefined();
-    expect(store.get("guild-1:_:group:base-1")).toEqual({
+    expect(
+      await services.data.guild("guild-1").get("group:removed-base"),
+    ).toBeNull();
+    expect(
+      await services.data.guild("guild-1").get("group:base-1"),
+    ).toEqual({
       baseId: "base-1",
       extras: [{ channelId: "extra-1", number: 1 }],
     });
@@ -495,15 +447,21 @@ describe("reconcileGuild", () => {
 });
 
 describe("loungeCommand", () => {
-  it("throws requireGuildId error outside a guild", async () => {
+  it("replies with an ephemeral error card outside a guild", async () => {
     const { services } = createMockServices();
-    const interaction = { guildId: null } as unknown as Parameters<
-      typeof loungeCommand.execute
-    >[0];
+    const replies: unknown[] = [];
+    const interaction = {
+      guildId: null,
+      reply: async (payload: unknown) => {
+        replies.push(payload);
+      },
+    } as unknown as Parameters<typeof loungeCommand.execute>[0];
 
-    await expect(
-      loungeCommand.execute(interaction, services),
-    ).rejects.toThrow("Lounge stats are only available inside a server.");
+    await loungeCommand.execute(interaction, services);
+
+    expect(replies).toHaveLength(1);
+    const flags = (replies[0] as { flags?: number }).flags ?? 0;
+    expect((flags & MessageFlags.Ephemeral) !== 0).toBe(true);
   });
 
   it("replies with an ephemeral error card when module is disabled", async () => {

@@ -1,5 +1,5 @@
 {
-  "apiVersion": 2,
+  "apiVersion": 3,
   "name": "dragme",
   "displayName": "Drag Me",
   "emoji": "🫳",
@@ -15,7 +15,9 @@
       "type": "channel",
       "description": "Text channel where drag request cards are posted",
       "required": true,
-      "channelTypes": [0]
+      "channelTypes": [
+        0
+      ]
     },
     {
       "key": "timeoutMinutes",
@@ -36,6 +38,5 @@
   ],
   "requirements": [],
   "conflicts": [],
-  "capabilities": [],
   "endUserDataStatement": "Stores temporary drag request metadata (requester ID, target user ID, voice channel ID, card location, and expiry) until the request is accepted, declined, cancelled, or expires. Removed when the requester's data is deleted."
 }

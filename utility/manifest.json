@@ -1,5 +1,5 @@
 {
-  "apiVersion": 2,
+  "apiVersion": 3,
   "name": "utility",
   "displayName": "Utility",
   "emoji": "⚙️",
@@ -11,6 +11,5 @@
   "configFields": [],
   "requirements": [],
   "conflicts": [],
-  "capabilities": [],
-  "endUserDataStatement": "No user data is stored. Emoji images are processed transiently and translation text is sent to Google Translate in the moment; neither is retained."
+  "endUserDataStatement": "No user data is stored in module data. Emoji images are downloaded and uploaded in the moment. Translation text is forwarded to Google Translate, and the translated result is cached in Redis for up to 10 minutes under a hash of the request."
 }

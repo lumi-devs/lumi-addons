@@ -31,7 +31,7 @@ Set `LUMI_PATH=/path/to/lumi-v2` if the checkout is elsewhere.
 - **Zero cross-addon imports.** Never import from a sibling addon.
 - **Allowed imports only:** `@lumi/module-kit`, `@lumi/foundation`, `@lumi/ui`, `discord.js`, `zod`, `node:*`, and relative `.js` paths inside the addon.
 - **No `new EmbedBuilder()`.** All responses go through card builders from `@lumi/ui`.
-- **No direct database access.** Use `services.helpers.moduleData` / `services.helpers.economy`; never import Prisma or Redis packages.
+- **No direct database access.** Use `services.data`; the repository layer is stripped from add-ons. Never import Prisma or Redis packages.
 - **No `defaultMemberPermissions` on builders.** Use `requiredPermit` plus a runtime Discord permission check.
 - **GDPR hooks required** when user data is stored: `dataLifecycle.exportUserData` and `deleteUserData`.
 - **`endUserDataStatement` required** in `manifest.json`.
@@ -41,7 +41,7 @@ Set `LUMI_PATH=/path/to/lumi-v2` if the checkout is elsewhere.
 
 ```
 my-addon/
-  manifest.json   # discovery metadata (apiVersion 2)
+  manifest.json   # discovery metadata (apiVersion 3)
   index.ts        # default export: defineModule({...})
   commands/       # command definitions
   listeners/      # discord.js listeners

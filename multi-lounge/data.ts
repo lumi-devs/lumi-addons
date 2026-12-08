@@ -1,14 +1,16 @@
 import { createHash } from "node:crypto";
-import { type ModuleServices, readTypedConfig } from "@lumi/module-kit";
+import { defineConfig } from "@lumi/addon-kit";
+import type { ModuleServices, ScopedDataAccessor } from "@lumi/module-kit";
 import { z } from "zod";
 
 export const ModuleName = "multi-lounge";
 export const ConfigKey = "multi-lounge-config";
 
-const Scope = "_";
 const GroupPrefix = "group:";
 const StatsKey = "stats";
+const CooldownPrefix = "create:";
 const MaxKeyLength = 128;
+const ListPageSize = 1000;
 
 export const ConfigSchema = z.object({
   baseChannelIds: z.array(z.string().min(1)).default([]),
@@ -19,6 +21,8 @@ export const ConfigSchema = z.object({
 });
 
 export type Config = z.infer<typeof ConfigSchema>;
+
+const ConfigStore = defineConfig({ key: ConfigKey, schema: ConfigSchema });
 
 export interface ExtraLounge {
   channelId: string;
@@ -34,6 +38,13 @@ export interface LoungeStats {
   creations: number;
   deletions: number;
   peakUsers: number;
+}
+
+function guildData(
+  services: ModuleServices,
+  guildId: string,
+): ScopedDataAccessor {
+  return services.data.guild(guildId);
 }
 
 export function loungeName(template: string, n: number): string {
@@ -58,13 +69,7 @@ export async function getConfig(
   services: ModuleServices,
   guildId: string,
 ): Promise<Config | null> {
-  const parsed = await readTypedConfig<Config | null>(
-    services,
-    ConfigSchema,
-    ConfigKey,
-    guildId,
-    { fallback: null },
-  );
+  const parsed = await ConfigStore.get(services, guildId).catch(() => null);
   if (!parsed) return null;
   return {
     ...parsed,
@@ -115,13 +120,7 @@ export async function writeGroup(
   guildId: string,
   group: ManagedGroup,
 ): Promise<void> {
-  await services.helpers.moduleData.set(
-    guildId,
-    ModuleName,
-    Scope,
-    groupKey(group.baseId),
-    group,
-  );
+  await guildData(services, guildId).set(groupKey(group.baseId), group);
 }
 
 export async function removeGroup(
@@ -129,27 +128,29 @@ export async function removeGroup(
   guildId: string,
   baseId: string,
 ): Promise<void> {
-  await services.helpers.moduleData.delete(
-    guildId,
-    ModuleName,
-    Scope,
-    groupKey(baseId),
-  );
+  await guildData(services, guildId).delete(groupKey(baseId));
 }
 
 export async function listGroups(
   services: ModuleServices,
   guildId: string,
 ): Promise<ManagedGroup[]> {
-  const rows = await services.helpers.moduleData.list<unknown>({
-    guildId,
-    moduleName: ModuleName,
-    targetId: Scope,
-    prefix: GroupPrefix,
-  });
-  return rows.map((row) =>
-    toGroup(baseIdFromEntry(row.value, row.key), row.value),
-  );
+  const scope = guildData(services, guildId);
+  const groups: ManagedGroup[] = [];
+  let after: string | undefined;
+  for (;;) {
+    const page = await scope.list<unknown>({
+      prefix: GroupPrefix,
+      limit: ListPageSize,
+      ...(after === undefined ? {} : { after }),
+    });
+    for (const row of page.rows) {
+      groups.push(toGroup(baseIdFromEntry(row.value, row.key), row.value));
+    }
+    const last = page.rows.at(-1);
+    if (!page.hasMore || last === undefined) return groups;
+    after = last.id;
+  }
 }
 
 function normalizeStats(value: unknown): LoungeStats {
@@ -173,30 +174,14 @@ export async function writeStats(
   guildId: string,
   stats: LoungeStats,
 ): Promise<void> {
-  await services.helpers.moduleData.set(
-    guildId,
-    ModuleName,
-    Scope,
-    StatsKey,
-    stats,
-  );
+  await guildData(services, guildId).set(StatsKey, stats);
 }
 
 export async function readStats(
   services: ModuleServices,
   guildId: string,
 ): Promise<LoungeStats> {
-  const stored = await services.helpers.moduleData.get<unknown>(
-    guildId,
-    ModuleName,
-    Scope,
-    StatsKey,
-  );
-  return normalizeStats(stored);
-}
-
-function cooldownKey(guildId: string, baseId: string): string {
-  return `${ModuleName}:create:${guildId}:${baseId}`;
+  return normalizeStats(await guildData(services, guildId).get(StatsKey));
 }
 
 export async function claimCreationCooldown(
@@ -206,11 +191,17 @@ export async function claimCreationCooldown(
   seconds: number,
 ): Promise<boolean> {
   if (seconds <= 0) return true;
-  return services.helpers.cache.setNx(
-    cooldownKey(guildId, baseId),
-    String(Date.now()),
-    seconds * 1_000,
-  );
+  const scope = guildData(services, guildId);
+  const key = `${CooldownPrefix}${baseId}`;
+  try {
+    return await scope.withLock(key, async () => {
+      if ((await scope.get<number>(key)) !== null) return false;
+      await scope.set(key, Date.now(), { ttlMs: seconds * 1_000 });
+      return true;
+    });
+  } catch {
+    return false;
+  }
 }
 
 export async function releaseCreationCooldown(
@@ -218,5 +209,5 @@ export async function releaseCreationCooldown(
   guildId: string,
   baseId: string,
 ): Promise<void> {
-  await services.helpers.cache.del(cooldownKey(guildId, baseId));
+  await guildData(services, guildId).delete(`${CooldownPrefix}${baseId}`);
 }

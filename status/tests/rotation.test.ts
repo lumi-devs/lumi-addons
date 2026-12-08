@@ -14,10 +14,23 @@ import {
 } from "../data.js";
 import { applyNext, rotateTask } from "../tasks/rotate.js";
 
+interface GuildStub {
+  id: string;
+  memberCount: number;
+}
+
+class GuildCache extends Map<string, GuildStub> {
+  reduce<T>(fn: (acc: T, guild: GuildStub) => T, init: T): T {
+    let acc = init;
+    for (const guild of this.values()) acc = fn(acc, guild);
+    return acc;
+  }
+}
+
 function createTestServices(options?: {
   enabledGuilds?: string[];
   takeLockResult?: boolean;
-  onList?: () => void;
+  onRead?: () => void;
 }) {
   const lockCalls: Array<{
     op: "takeLock" | "release";
@@ -25,19 +38,17 @@ function createTestServices(options?: {
     ttlMs?: number;
   }> = [];
   const presenceCalls: unknown[] = [];
-  const enabledGuilds = new Set(options?.enabledGuilds ?? ["guild-1"]);
+  const cacheDeletes: string[] = [];
+  const enabledGuilds = new Set(options?.enabledGuilds ?? ["guild-1", "guild-2"]);
 
   const services = createMockModuleServices({
     moduleName: ModuleName,
     client: {
       guilds: {
-        cache: {
-          size: 2,
-          reduce: (
-            fn: (acc: number, g: { memberCount: number }) => number,
-            init: number,
-          ) => [{ memberCount: 10 }, { memberCount: 15 }].reduce(fn, init),
-        },
+        cache: new GuildCache([
+          ["guild-1", { id: "guild-1", memberCount: 10 }],
+          ["guild-2", { id: "guild-2", memberCount: 15 }],
+        ]),
       } as never,
       user: {
         setPresence(payload: unknown) {
@@ -52,9 +63,17 @@ function createTestServices(options?: {
     },
   });
 
-  const cacheHelper = services.helpers.cache;
-  (cacheHelper as { distributed: boolean }).distributed = true;
-  cacheHelper.takeLock = async (key: string, ttlMs: number) => {
+  const cache = services.cache;
+  if (cache) {
+    const baseDelete = cache.delete.bind(cache);
+    cache.delete = async (...keys: string[]) => {
+      cacheDeletes.push(...keys);
+      await baseDelete(...keys);
+    };
+  }
+
+  (services.locks as { distributed: boolean }).distributed = true;
+  services.locks.takeLock = async (key: string, ttlMs: number) => {
     lockCalls.push({ op: "takeLock", key, ttlMs });
     if (options?.takeLockResult === false) return null;
     return async () => {
@@ -62,37 +81,18 @@ function createTestServices(options?: {
     };
   };
 
-  const md = services.helpers.moduleData;
-  const knownGuilds = new Set<string>();
-  const origSet = md.set.bind(md);
-  md.set = async (
-    guildId: string,
-    moduleName: string,
-    targetId: string,
-    key: string,
-    value: unknown,
-    opts?: { ttlMs?: number },
-  ) => {
-    knownGuilds.add(guildId);
-    return origSet(guildId, moduleName, targetId, key, value, opts);
-  };
-  const origList = md.list.bind(md);
-  md.list = async <T>(query: Parameters<typeof origList>[0]) => {
-    options?.onList?.();
-    if (query.guildId !== undefined) {
-      return origList<T>(query);
-    }
-    const rows: Awaited<ReturnType<typeof origList<T>>> = [];
-    for (const guildId of knownGuilds) {
-      const guildRows = await origList<T>({ ...query, guildId });
-      for (const row of guildRows) {
-        rows.push({ ...row, guildId });
-      }
-    }
-    return rows;
+  const guildScope = services.data.guild.bind(services.data);
+  services.data.guild = (guildId: string) => {
+    const accessor = guildScope(guildId);
+    const get = accessor.get.bind(accessor);
+    accessor.get = async <T>(key: string, fallback?: T) => {
+      options?.onRead?.();
+      return get<T>(key, fallback);
+    };
+    return accessor;
   };
 
-  return { services, lockCalls, presenceCalls, enabledGuilds };
+  return { services, lockCalls, presenceCalls, enabledGuilds, cacheDeletes };
 }
 
 function createInteraction(options: {
@@ -118,7 +118,12 @@ function createInteraction(options: {
 
 describe("status caching and invalidation", () => {
   it("caches entries and state and invalidates on save", async () => {
-    const { services } = createTestServices();
+    let reads = 0;
+    const { services, cacheDeletes } = createTestServices({
+      onRead: () => {
+        reads += 1;
+      },
+    });
     const entry: StatusEntry = {
       id: 1,
       text: "Hello {guilds}",
@@ -127,11 +132,14 @@ describe("status caching and invalidation", () => {
     };
 
     expect(await getEntries(services, "guild-1")).toEqual([]);
-    expect(await services.cache!.has(`${ModuleName}:cache:entries:guild-1`)).toBe(true);
+    expect(reads).toBe(1);
+    expect(await getEntries(services, "guild-1")).toEqual([]);
+    expect(reads).toBe(1);
 
     await saveEntries(services, "guild-1", [entry]);
-    expect(await services.cache!.has(`${ModuleName}:cache:entries:guild-1`)).toBe(false);
+    expect(cacheDeletes).toContain("status:cache:entries:guild-1");
     expect(await getEntries(services, "guild-1")).toEqual([entry]);
+    expect(reads).toBe(2);
 
     const nextState: RotationState = {
       ...defaultState(),
@@ -140,22 +148,22 @@ describe("status caching and invalidation", () => {
       nextAt: 2_000,
     };
     await saveState(services, "guild-1", nextState);
-    expect(await services.cache!.has(`${ModuleName}:cache:state:guild-1`)).toBe(false);
-    expect(await services.cache!.has(`${ModuleName}:cache:controller`)).toBe(false);
+    expect(cacheDeletes).toContain("status:cache:state:guild-1");
+    expect(cacheDeletes).toContain("status:cache:controller");
     expect(await getState(services, "guild-1")).toEqual(nextState);
   });
 
-  it("caches active controller including idle null without repeated list scans", async () => {
-    let listCalls = 0;
+  it("caches the active controller without rescanning every guild", async () => {
+    let reads = 0;
     const { services } = createTestServices({
-      onList: () => {
-        listCalls += 1;
+      onRead: () => {
+        reads += 1;
       },
     });
 
     expect(await getActiveController(services)).toBeNull();
     expect(await getActiveController(services)).toBeNull();
-    expect(listCalls).toBe(1);
+    expect(reads).toBe(2);
 
     await saveState(services, "guild-1", {
       ...defaultState(),
@@ -167,7 +175,7 @@ describe("status caching and invalidation", () => {
     const controller = await getActiveController(services);
     expect(controller?.guildId).toBe("guild-1");
     expect(await getActiveController(services)).not.toBeNull();
-    expect(listCalls).toBe(2);
+    expect(reads).toBe(4);
   });
 
   it("invalidates cached controller and re-fetches when cached guild is disabled", async () => {
@@ -200,16 +208,16 @@ describe("status caching and invalidation", () => {
 
 describe("rotateTask locking and execution", () => {
   it("skips execution when distributed lock is already held", async () => {
-    let listCalls = 0;
+    let reads = 0;
     const { services, lockCalls } = createTestServices({
       takeLockResult: false,
-      onList: () => {
-        listCalls += 1;
+      onRead: () => {
+        reads += 1;
       },
     });
 
     await rotateTask.handler(services);
-    expect(listCalls).toBe(0);
+    expect(reads).toBe(0);
     expect(lockCalls).toEqual([
       {
         op: "takeLock",
@@ -221,7 +229,7 @@ describe("rotateTask locking and execution", () => {
 
   it("releases distributed lock in finally even when rotation throws", async () => {
     const { services, lockCalls } = createTestServices();
-    services.helpers.moduleData.list = async () => {
+    services.data.guild = () => {
       throw new Error("db down");
     };
 
@@ -236,11 +244,11 @@ describe("rotateTask locking and execution", () => {
     ]);
   });
 
-  it("does not scan moduleData.list on subsequent ticks before nextAt", async () => {
-    let listCalls = 0;
+  it("does not rescan guild state on subsequent ticks before nextAt", async () => {
+    let reads = 0;
     const { services } = createTestServices({
-      onList: () => {
-        listCalls += 1;
+      onRead: () => {
+        reads += 1;
       },
     });
 
@@ -253,8 +261,10 @@ describe("rotateTask locking and execution", () => {
     });
 
     await rotateTask.handler(services);
+    const afterFirstTick = reads;
     await rotateTask.handler(services);
-    expect(listCalls).toBe(1);
+    expect(afterFirstTick).toBeGreaterThan(0);
+    expect(reads).toBe(afterFirstTick);
   });
 
   it("applies due status, advances cursor, and sets nextAt", async () => {
@@ -289,16 +299,20 @@ describe("rotateTask locking and execution", () => {
 });
 
 describe("applyNext and statusCommand", () => {
-  it("throws when executed outside a guild", async () => {
+  it("rejects execution outside a guild with an ephemeral error", async () => {
     const { services } = createTestServices();
-    const { interaction } = createInteraction({
+    const { interaction, replies } = createInteraction({
       guildId: null,
       subcommand: "toggle",
     });
 
-    await expect(statusCommand.execute(interaction, services)).rejects.toThrow(
+    await statusCommand.execute(interaction, services);
+
+    expect(replies).toHaveLength(1);
+    expect(JSON.stringify(replies[0])).toContain(
       "This command can only be used in a server.",
     );
+    expect((await getState(services, "guild-1")).enabled).toBe(false);
   });
 
   it("rejects intervals below MinIntervalSeconds (60s) and accepts 1m", async () => {

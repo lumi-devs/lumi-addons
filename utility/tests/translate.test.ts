@@ -53,8 +53,18 @@ describe("translateText caching", () => {
   test("caches successful translations in services.cache and deduplicates repeated calls", async () => {
     const store = new Map<string, { value: unknown; ttlMs: number }>();
     const cache = {
-      async get(key: string) {
-        return store.get(key)?.value ?? null;
+      async getOrLoad<V>(
+        key: string,
+        ttlMs: number,
+        loader: () => Promise<V | null>,
+      ) {
+        const hit = store.get(key);
+        if (hit) return hit.value as V;
+        const loaded = await loader();
+        if (loaded !== null && loaded !== undefined) {
+          store.set(key, { value: loaded, ttlMs });
+        }
+        return loaded;
       },
       async set(key: string, value: unknown, ttlMs: number) {
         store.set(key, { value, ttlMs });
@@ -79,11 +89,21 @@ describe("translateText caching", () => {
   test("does not cache upstream failures", async () => {
     const store = new Map<string, unknown>();
     const cache = {
-      async get(key: string) {
-        return store.get(key) ?? null;
+      async getOrLoad<V>(
+        key: string,
+        ttlMs: number,
+        loader: () => Promise<V | null>,
+      ) {
+        const hit = store.get(key) as { value: V; ttlMs: number } | undefined;
+        if (hit) return hit.value;
+        const loaded = await loader();
+        if (loaded !== null && loaded !== undefined) {
+          store.set(key, { value: loaded, ttlMs });
+        }
+        return loaded;
       },
-      async set(key: string, value: unknown) {
-        store.set(key, value);
+      async set(key: string, value: unknown, ttlMs: number) {
+        store.set(key, { value, ttlMs });
       },
     } as unknown as NonNullable<ModuleServices["cache"]>;
 

@@ -34,8 +34,8 @@ link_one() {
   fi
   ABS_SOURCE="$(pwd)/$NAME"
   rm -rf "$DEST_DIR/$NAME"
-  ln -s "$ABS_SOURCE" "$DEST_DIR/$NAME"
-  echo "Linked $NAME -> $DEST_DIR/$NAME"
+  cp -a "$ABS_SOURCE" "$DEST_DIR/$NAME"
+  echo "Copied $NAME -> $DEST_DIR/$NAME"
 }
 
 if [ "$TARGET" = "--all" ]; then

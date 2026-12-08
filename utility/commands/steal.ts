@@ -2,7 +2,6 @@ import {
   type CommandDefinition,
   mapWithConcurrency,
   requireGuild,
-  requireGuildId,
   safeFetchImage,
 } from "@lumi/module-kit";
 import { ephemeralCard, makeErrorCard } from "@lumi/ui";
@@ -15,7 +14,6 @@ import {
 } from "discord.js";
 import { type StealOutcome, type StolenEmoji, stealResultCard } from "../ui.js";
 
-const ModuleName = "utility";
 const MAX_STEALS = 5;
 const DOWNLOAD_CONCURRENCY = 3;
 const MAX_IMAGE_BYTES = 256 * 1024;
@@ -316,18 +314,6 @@ export const stealCommand: CommandDefinition = {
       interaction,
       "This command only works inside a server.",
     );
-    const guildId = requireGuildId(
-      interaction,
-      "This command only works inside a server.",
-    );
-    if (!services.modules.isEnabled(guildId, ModuleName)) {
-      await interaction.reply(
-        ephemeralCard(
-          makeErrorCard("Module Disabled", "The Utility module is disabled in this server."),
-        ),
-      );
-      return;
-    }
     if (!interaction.memberPermissions?.has(PermissionFlagsBits.ManageEmojisAndStickers)) {
       await interaction.reply(
         ephemeralCard(

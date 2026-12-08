@@ -1,7 +1,7 @@
 import type { ModuleServices } from "@lumi/module-kit";
 
 export const ModuleName = "dragme";
-export const PendingKey = "pending";
+export const PendingPrefix = "pending:";
 export const SweepGraceMs = 10 * 60_000;
 
 export interface DragRequest {
@@ -16,16 +16,21 @@ export interface DragRequest {
   expiresAt: number;
 }
 
+function pendingKey(requesterId: string): string {
+  return `${PendingPrefix}${requesterId}`;
+}
+
+function pendingScope(services: ModuleServices, guildId: string) {
+  return services.data.guild(guildId);
+}
+
 export function getPendingRequest(
   services: ModuleServices,
   guildId: string,
   requesterId: string,
 ): Promise<DragRequest | null> {
-  return services.helpers.moduleData.get<DragRequest>(
-    guildId,
-    ModuleName,
-    requesterId,
-    PendingKey,
+  return pendingScope(services, guildId).get<DragRequest>(
+    pendingKey(requesterId),
   );
 }
 
@@ -34,11 +39,8 @@ export function savePendingRequest(
   request: DragRequest,
   ttlMs: number,
 ): Promise<void> {
-  return services.helpers.moduleData.set(
-    request.guildId,
-    ModuleName,
-    request.requesterId,
-    PendingKey,
+  return pendingScope(services, request.guildId).set(
+    pendingKey(request.requesterId),
     request,
     { ttlMs },
   );
@@ -48,12 +50,17 @@ export function deletePendingRequest(
   services: ModuleServices,
   guildId: string,
   requesterId: string,
-): Promise<number> {
-  return services.helpers.moduleData.delete(
-    guildId,
-    ModuleName,
-    requesterId,
-    PendingKey,
+): Promise<boolean> {
+  return pendingScope(services, guildId).delete(pendingKey(requesterId));
+}
+
+export function takePendingRequest(
+  services: ModuleServices,
+  guildId: string,
+  requesterId: string,
+): Promise<DragRequest | null> {
+  return pendingScope(services, guildId).take<DragRequest>(
+    pendingKey(requesterId),
   );
 }
 
@@ -63,11 +70,23 @@ export function claimPendingRequest(
   requesterId: string,
   requestId: string,
 ): Promise<DragRequest | null> {
-  return services.helpers.moduleData.takeIf<DragRequest>(
-    guildId,
-    ModuleName,
-    requesterId,
-    PendingKey,
-    { requestId },
+  return pendingScope(services, guildId).takeIf<DragRequest>(
+    pendingKey(requesterId),
+    (request) => request.requestId === requestId,
   );
+}
+
+export async function listPendingRequests(
+  services: ModuleServices,
+  guildId: string,
+  limit = 5_000,
+): Promise<Array<{ requesterId: string; request: DragRequest }>> {
+  const page = await pendingScope(services, guildId).list<DragRequest>({
+    prefix: PendingPrefix,
+    limit,
+  });
+  return page.rows.map((row) => ({
+    requesterId: row.key.slice(PendingPrefix.length),
+    request: row.value,
+  }));
 }

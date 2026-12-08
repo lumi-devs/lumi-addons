@@ -35,7 +35,7 @@
       }
     },
     {
-      "includes": ["**/*.ts"],
+      "includes": ["**/*.ts", "!scripts/**"],
       "linter": {
         "rules": {
           "style": {
@@ -43,15 +43,15 @@
               "level": "error",
               "options": {
                 "paths": {
-                  "@prisma/client": "Use services.helpers for database access.",
-                  "@lumi/db": "Use services.helpers for database access.",
-                  "@lumi/cache": "Use services.helpers.cache for cache access.",
-                  "@lumi/redis": "Use services.helpers.cache for cache access.",
+                  "@prisma/client": "Add-ons have no database access. Use services.data.",
+                  "@lumi/db": "Add-ons have no database access. Use services.data.",
+                  "@lumi/cache": "Use services.cache.",
+                  "@lumi/redis": "Use services.cache.",
                   "@lumi/module-runtime": "Use @lumi/module-kit for module contracts.",
                   "@lumi/scheduler": "Use services.scheduler.",
-                  "@lumi/permits": "Use services.permits.",
+                  "@lumi/permits": "Use hasPermit from @lumi/addon-kit.",
                   "@lumi/observability": "Use services.observability.",
-                  "ioredis": "Use services.helpers.cache for cache access."
+                  "ioredis": "Use services.cache."
                 }
               }
             }

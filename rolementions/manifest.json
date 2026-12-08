@@ -1,5 +1,5 @@
 {
-  "apiVersion": 2,
+  "apiVersion": 3,
   "name": "rolementions",
   "displayName": "Role Mentions",
   "emoji": "🛡️",
@@ -43,6 +43,5 @@
   ],
   "requirements": [],
   "conflicts": [],
-  "capabilities": [],
   "endUserDataStatement": "Stores aggregate per-role mention counts with a 48-hour TTL and temporary role block state. No message content, author IDs, or other user data is stored."
 }

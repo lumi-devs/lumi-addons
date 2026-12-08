@@ -1,13 +1,13 @@
 import { describe, expect, it } from "bun:test";
-import type { ModuleServices } from "@lumi/module-kit";
+import type { ModuleServices, ScopedDataAccessor } from "@lumi/module-kit";
 import { createMockModuleServices } from "@lumi/module-kit/testing";
 import type { Client, Message } from "discord.js";
-import { ConfigKey, ModuleName, StateKey } from "../constants.js";
+import { ConfigKey, ModuleName } from "../constants.js";
 import { messageCreateListener } from "../listeners/message-create.js";
 import { type ThreadState, ThreadStateSchema } from "../state.js";
 import { cleanupTask } from "../tasks/cleanup.js";
 
-async function createTestServices(options?: {
+interface TestOptions {
   initialState?: ThreadState | null;
   threadId?: string;
   cachedChannels?: Map<string, unknown>;
@@ -17,7 +17,45 @@ async function createTestServices(options?: {
   onModuleDataDelete?: (targetId: string) => void;
   onConfigRead?: () => void;
   distributedCache?: boolean;
-}): Promise<ModuleServices> {
+}
+
+function instrumentAccessor(
+  accessor: ScopedDataAccessor,
+  options: TestOptions,
+  threadId: string,
+): ScopedDataAccessor {
+  return {
+    ...accessor,
+    async get<T>(key: string, defaultValue?: T): Promise<T | null> {
+      options.onModuleDataGet?.();
+      return accessor.get<T>(key, defaultValue);
+    },
+    async set<T>(
+      key: string,
+      value: T,
+      setOptions?: { ttlMs?: number },
+    ): Promise<void> {
+      options.onModuleDataSet?.(value);
+      return accessor.set(key, value, setOptions);
+    },
+    async delete(key: string): Promise<boolean> {
+      options.onModuleDataDelete?.(key);
+      return accessor.delete(key);
+    },
+    async list<T>(): Promise<{
+      rows: Array<{ id: string; key: string; value: T }>;
+      hasMore: boolean;
+    }> {
+      const current = await accessor.get<ThreadState>(threadId);
+      return {
+        hasMore: false,
+        rows: current ? [{ id: threadId, key: threadId, value: current as T }] : [],
+      };
+    },
+  };
+}
+
+async function createTestServices(options: TestOptions = {}): Promise<ModuleServices> {
   const base = createMockModuleServices({
     moduleName: ModuleName,
     client: {
@@ -25,92 +63,48 @@ async function createTestServices(options?: {
         cache: new Map([["guild-1", { id: "guild-1" }]]),
       },
       channels: {
-        cache: options?.cachedChannels ?? new Map(),
+        cache: options.cachedChannels ?? new Map(),
         fetch: async (id: string) =>
-          options?.onFetchChannel ? options.onFetchChannel(id) : null,
+          options.onFetchChannel ? options.onFetchChannel(id) : null,
       },
     } as unknown as Partial<Client>,
   });
 
-  if (options?.distributedCache) {
-    (base.helpers.cache as { distributed: boolean }).distributed = true;
+  if (options.distributedCache) {
+    (base.locks as { distributed: boolean }).distributed = true;
   }
 
-  await base.moduleConfig.save("guild-1", ModuleName, ConfigKey, {
+  await base.config.set("guild-1", ConfigKey, {
     enabledChannelIds: ["parent-1"],
     inactiveDurationMinutes: 30,
     action: "archive",
   });
 
-  const targetId = options?.threadId ?? "thread-1";
-  if (options?.initialState) {
-    await base.helpers.moduleData.set(
-      "guild-1",
-      ModuleName,
-      targetId,
-      StateKey,
-      options.initialState,
-    );
+  const threadId = options.threadId ?? "thread-1";
+  if (options.initialState) {
+    await base.data.custom("threads", "guild-1").set(threadId, options.initialState);
   }
 
-  base.helpers.moduleData.list = (async () => {
-    const current = await base.helpers.moduleData.get<ThreadState>(
-      "guild-1",
-      ModuleName,
-      targetId,
-      StateKey,
-    );
-    return current
-      ? [
-          {
-            guildId: "guild-1",
-            moduleName: ModuleName,
-            targetId,
-            key: StateKey,
-            value: current,
-            expiresAt: null,
-          },
-        ]
-      : [];
-  }) as unknown as typeof base.helpers.moduleData.list;
-
-  const origRead = base.moduleConfig.read.bind(base.moduleConfig);
-  base.moduleConfig.read = async (guildId, mod, key) => {
-    options?.onConfigRead?.();
-    return origRead(guildId, mod, key);
+  const data = base.data;
+  base.data = {
+    ...data,
+    custom: (namespace: string, ...ids: string[]) =>
+      instrumentAccessor(data.custom(namespace, ...ids), options, threadId),
   };
 
-  const origGet = base.helpers.moduleData.get.bind(base.helpers.moduleData);
-  base.helpers.moduleData.get = async (guildId, mod, targetId, key) => {
-    options?.onModuleDataGet?.();
-    return origGet(guildId, mod, targetId, key);
-  };
-
-  const origSet = base.helpers.moduleData.set.bind(base.helpers.moduleData);
-  base.helpers.moduleData.set = async (
-    guildId,
-    mod,
-    targetId,
-    key,
-    value,
-    opts,
-  ) => {
-    options?.onModuleDataSet?.(value);
-    return origSet(guildId, mod, targetId, key, value, opts);
-  };
-
-  const origDelete = base.helpers.moduleData.delete.bind(
-    base.helpers.moduleData,
-  );
-  base.helpers.moduleData.delete = async (guildId, mod, targetId, key) => {
-    options?.onModuleDataDelete?.(targetId);
-    return origDelete(guildId, mod, targetId, key);
+  const origConfigGet = base.config.get.bind(base.config);
+  base.config.get = async (guildId, key) => {
+    options.onConfigRead?.();
+    return origConfigGet(guildId, key);
   };
 
   return base;
 }
 
-function createThreadMessage(guildId = "guild-1", threadId = "thread-1"): Message {
+function createThreadMessage(
+  guildId = "guild-1",
+  threadId = "thread-1",
+): Message {
   return {
     guildId,
     inGuild: () => true,
@@ -121,7 +115,7 @@ function createThreadMessage(guildId = "guild-1", threadId = "thread-1"): Messag
   } as unknown as Message;
 }
 
-const handleMessageCreate = messageCreateListener.handler as (
+const handleMessageCreate = messageCreateListener.handler as unknown as (
   message: Message,
   services: ModuleServices,
 ) => Promise<void>;
@@ -176,7 +170,7 @@ describe("ThreadStateSchema", () => {
 });
 
 describe("messageCreateListener", () => {
-  it("short-circuits on setNx debounce marker before calling moduleData.get", async () => {
+  it("short-circuits on the debounce marker before reading thread state", async () => {
     let dbReads = 0;
     let dbWrites = 0;
 
@@ -210,7 +204,6 @@ describe("messageCreateListener", () => {
     let configReads = 0;
 
     const services = await createTestServices({
-      initialState: null,
       onModuleDataGet: () => {
         dbReads += 1;
       },

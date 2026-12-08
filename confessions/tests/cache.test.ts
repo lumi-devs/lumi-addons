@@ -1,5 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import type { ModuleServices } from "@lumi/module-kit";
+import { createMockModuleServices } from "@lumi/module-kit/testing";
 import { getConfig } from "../config.js";
 import {
   authorHashFor,
@@ -12,238 +13,155 @@ import {
   unbanAuthor,
 } from "../data.js";
 
-function createMockServices(options?: {
-  initialData?: Record<string, unknown>;
-  configValue?: unknown;
-  configError?: Error;
-}) {
-  const store = new Map<string, unknown>(
-    Object.entries(options?.initialData ?? {}),
-  );
-  const cacheStore = new Map<string, unknown>();
+function createCacheMock() {
+  const store = new Map<string, unknown>();
+  const getOrLoadCalls: Array<{
+    key: string;
+    ttlMs: number;
+    negativeTtlMs?: number;
+  }> = [];
+  const deletedKeys: string[] = [];
 
-  let moduleDataGetCalls = 0;
-  let moduleDataSetCalls = 0;
-  let moduleDataDeleteCalls = 0;
-  let moduleDataListCalls = 0;
-  let lockCalls = 0;
-  let configReadCalls = 0;
-  const cacheDeletes: string[] = [];
-
-  const dataKey = (guildId: string, targetId: string, key: string) =>
-    `${guildId}:${targetId}:${key}`;
-
-  const cache: NonNullable<ModuleServices["cache"]> = {
-    async get<V = unknown>(key: string): Promise<V | null> {
-      return cacheStore.has(key) ? ((cacheStore.get(key) as V) ?? null) : null;
-    },
-    async has(key) {
-      return cacheStore.has(key);
-    },
-    async getOrLoad<V = unknown>(
+  const cache = {
+    async getOrLoad<V>(
       key: string,
-      _ttlMs: number,
+      ttlMs: number,
       loader: () => Promise<V | null>,
+      options?: { negativeTtlMs?: number },
     ): Promise<V | null> {
-      if (cacheStore.has(key)) {
-        return (cacheStore.get(key) as V) ?? null;
-      }
+      if (store.has(key)) return (store.get(key) as V | null) ?? null;
+      getOrLoadCalls.push({
+        key,
+        ttlMs,
+        ...(options?.negativeTtlMs !== undefined
+          ? { negativeTtlMs: options.negativeTtlMs }
+          : {}),
+      });
       const loaded = await loader();
-      cacheStore.set(key, loaded);
+      store.set(key, loaded);
       return loaded;
     },
-    async getMany<V = unknown>(
-      keys: readonly string[],
-    ): Promise<Map<string, V | null>> {
-      const out = new Map<string, V | null>();
-      for (const k of keys) {
-        out.set(k, cacheStore.has(k) ? ((cacheStore.get(k) as V) ?? null) : null);
+    async set(key: string, value: unknown) {
+      store.set(key, value);
+    },
+    async delete(...keys: string[]) {
+      for (const key of keys) {
+        deletedKeys.push(key);
+        store.delete(key);
       }
-      return out;
-    },
-    async getManyOrLoad() {
-      return {};
-    },
-    async set(key, value) {
-      cacheStore.set(key, value);
-    },
-    async setMany() {},
-    async delete(...keys) {
-      for (const k of keys) {
-        cacheDeletes.push(k);
-        cacheStore.delete(k);
-      }
-    },
-    async clear() {
-      cacheStore.clear();
-    },
-    onInvalidate() {
-      return () => {};
     },
     namespace() {
       return cache;
     },
-  };
+    close() {},
+  } as unknown as NonNullable<ModuleServices["cache"]>;
 
-  const services = {
-    moduleName: "confessions",
-    cache,
-    observability: {
-      logger: {
-        debug: () => {},
-        info: () => {},
-        warn: () => {},
-        error: () => {},
-      },
-    },
-    moduleConfig: {
-      async read() {
-        configReadCalls += 1;
-        if (options?.configError) throw options.configError;
-        return options?.configValue ?? {};
-      },
-      async save() {},
-    },
-    helpers: {
-      moduleData: {
-        async get<T>(guildId: string, _mod: string, targetId: string, key: string) {
-          moduleDataGetCalls += 1;
-          const fullKey = dataKey(guildId, targetId, key);
-          return (store.has(fullKey) ? store.get(fullKey) : null) as T | null;
-        },
-        async getMany<T>(
-          guildId: string,
-          _mod: string,
-          targetId: string,
-          keys: readonly string[],
-        ) {
-          const result: Record<string, T | null> = {};
-          for (const key of keys) {
-            const fullKey = dataKey(guildId, targetId, key);
-            result[key] = (store.has(fullKey) ? store.get(fullKey) : null) as
-              | T
-              | null;
-          }
-          return result;
-        },
-        async set(
-          guildId: string,
-          _mod: string,
-          targetId: string,
-          key: string,
-          value: unknown,
-        ) {
-          moduleDataSetCalls += 1;
-          store.set(dataKey(guildId, targetId, key), value);
-        },
-        async delete(guildId: string, _mod: string, targetId: string, key: string) {
-          moduleDataDeleteCalls += 1;
-          return store.delete(dataKey(guildId, targetId, key)) ? 1 : 0;
-        },
-        async list() {
-          moduleDataListCalls += 1;
-          return [];
-        },
-      },
-      cache: {
-        distributed: true,
-        async takeLock() {
-          lockCalls += 1;
-          return async () => {};
-        },
-        async setNx() {
-          return true;
-        },
-        async del() {},
-        async get() {
-          return null;
-        },
-      },
-    },
-  } as unknown as ModuleServices;
+  return { cache, store, getOrLoadCalls, deletedKeys };
+}
 
-  return {
-    services,
-    store,
-    cacheStore,
-    cacheDeletes,
-    counts: () => ({
-      moduleDataGetCalls,
-      moduleDataSetCalls,
-      moduleDataDeleteCalls,
-      moduleDataListCalls,
-      lockCalls,
-      configReadCalls,
-    }),
-  };
+function createServices(
+  options: { configValue?: unknown; configError?: Error } = {},
+) {
+  const cache = createCacheMock();
+  const configStore = new Map<string, unknown>();
+  const services = createMockModuleServices({
+    cache: cache.cache,
+    config: {
+      async get(guildId, key) {
+        if (options.configError) throw options.configError;
+        return configStore.get(`${guildId}:${key}`) ?? options.configValue;
+      },
+      async set(guildId, key, value) {
+        configStore.set(`${guildId}:${key}`, value);
+      },
+      async getAll() {
+        return Object.fromEntries(configStore);
+      },
+      async update(guildId, key, updater) {
+        const next = updater(configStore.get(`${guildId}:${key}`));
+        configStore.set(`${guildId}:${key}`, next);
+        return next;
+      },
+      async reset(guildId, key) {
+        configStore.delete(`${guildId}:${key}`);
+      },
+    },
+  });
+
+  return { services, cache };
 }
 
 describe("getSalt caching and double-checked locking", () => {
-  it("returns cached salt without touching moduleData or acquiring lock", async () => {
-    const mock = createMockServices();
-    mock.cacheStore.set("confessions:salt:guild-1", "cached-salt-abc");
+  it("generates one salt and serves later reads from cache", async () => {
+    const { services, cache } = createServices();
 
-    const salt = await getSalt(mock.services, "guild-1");
-    expect(salt).toBe("cached-salt-abc");
-    expect(mock.counts().moduleDataGetCalls).toBe(0);
-    expect(mock.counts().lockCalls).toBe(0);
-  });
-
-  it("populates cache from moduleData on miss without acquiring lock", async () => {
-    const mock = createMockServices({
-      initialData: { "guild-2:_:salt": "stored-salt-xyz" },
-    });
-
-    const salt1 = await getSalt(mock.services, "guild-2");
-    expect(salt1).toBe("stored-salt-xyz");
-    expect(mock.counts().moduleDataGetCalls).toBe(1);
-    expect(mock.counts().lockCalls).toBe(0);
-
-    const hash = await authorHashFor(mock.services, "guild-2", "user-1");
-    expect(hash).toMatch(/^[0-9a-f]{64}$/);
-    expect(mock.counts().moduleDataGetCalls).toBe(1);
-    expect(mock.counts().lockCalls).toBe(0);
-  });
-
-  it("acquires lock only once when creating a new salt, then hits cache", async () => {
-    const mock = createMockServices();
-
-    const salt1 = await getSalt(mock.services, "guild-3");
+    const salt1 = await getSalt(services, "guild-1");
     expect(salt1).toMatch(/^[0-9a-f]{64}$/);
-    expect(mock.counts().lockCalls).toBe(1);
-    expect(mock.counts().moduleDataSetCalls).toBe(1);
+    expect(await services.data.guild("guild-1").get("salt")).toBe(salt1);
 
-    const salt2 = await getSalt(mock.services, "guild-3");
+    const callsAfterCreate = cache.getOrLoadCalls.length;
+    const salt2 = await getSalt(services, "guild-1");
     expect(salt2).toBe(salt1);
-    expect(mock.counts().lockCalls).toBe(1);
-    expect(mock.counts().moduleDataGetCalls).toBe(2);
+    expect(cache.getOrLoadCalls).toHaveLength(callsAfterCreate);
+  });
+
+  it("reuses an existing salt without generating a new one", async () => {
+    const { services } = createServices();
+    await services.data.guild("guild-2").set("salt", "stored-salt-xyz");
+
+    const salt = await getSalt(services, "guild-2");
+    expect(salt).toBe("stored-salt-xyz");
+
+    const hash = await authorHashFor(services, "guild-2", "user-1");
+    expect(hash).toMatch(/^[0-9a-f]{64}$/);
+  });
+
+  it("keeps salts isolated per guild", async () => {
+    const { services } = createServices();
+
+    const saltA = await getSalt(services, "guild-a");
+    const saltB = await getSalt(services, "guild-b");
+
+    expect(saltA).not.toBe(saltB);
+    expect(await services.data.guild("guild-a").get("salt")).toBe(saltA);
+    expect(await services.data.guild("guild-b").get("salt")).toBe(saltB);
   });
 });
 
-describe("getConfig caching", () => {
-  it("caches config reads via readTypedConfig", async () => {
-    const mock = createMockServices({
+describe("getConfig", () => {
+  it("parses configured values", async () => {
+    const { services } = createServices({
       configValue: {
         confessionChannelId: "123456789012345678",
         cooldownMinutes: 10,
       },
     });
 
-    const cfg1 = await getConfig(mock.services, "guild-1");
-    const cfg2 = await getConfig(mock.services, "guild-1");
+    const cfg1 = await getConfig(services, "guild-1");
+    const cfg2 = await getConfig(services, "guild-1");
 
     expect(cfg1.confessionChannelId).toBe("123456789012345678");
     expect(cfg1.cooldownMinutes).toBe(10);
     expect(cfg2).toEqual(cfg1);
-    expect(mock.counts().configReadCalls).toBe(1);
+  });
+
+  it("falls back to defaults for invalid config", async () => {
+    const { services } = createServices({
+      configValue: { cooldownMinutes: "soon" },
+    });
+
+    const cfg = await getConfig(services, "guild-1");
+    expect(cfg.confessionChannelId).toBeNull();
+    expect(cfg.autoThread).toBe(true);
+    expect(cfg.cooldownMinutes).toBe(5);
   });
 
   it("falls back to defaults when config read throws", async () => {
-    const mock = createMockServices({
+    const { services } = createServices({
       configError: new Error("db down"),
     });
 
-    const cfg = await getConfig(mock.services, "guild-1");
+    const cfg = await getConfig(services, "guild-1");
     expect(cfg.confessionChannelId).toBeNull();
     expect(cfg.autoThread).toBe(true);
     expect(cfg.cooldownMinutes).toBe(5);
@@ -252,84 +170,74 @@ describe("getConfig caching", () => {
 
 describe("isBanned and reply DM opt-out caching", () => {
   it("caches isBanned and invalidates on banAuthor and unbanAuthor", async () => {
-    const mock = createMockServices();
+    const { services, cache } = createServices();
 
-    expect(await isBanned(mock.services, "guild-1", "hash-1")).toBe(false);
-    expect(await isBanned(mock.services, "guild-1", "hash-1")).toBe(false);
-    expect(mock.counts().moduleDataGetCalls).toBe(1);
+    expect(await isBanned(services, "guild-1", "hash-1")).toBe(false);
+    expect(await isBanned(services, "guild-1", "hash-1")).toBe(false);
+    expect(
+      cache.getOrLoadCalls.filter((call) =>
+        call.key.startsWith("confessions:ban:"),
+      ),
+    ).toHaveLength(1);
 
-    await banAuthor(mock.services, "guild-1", "hash-1", 42);
-    expect(mock.cacheDeletes).toContain("confessions:ban:guild-1:hash-1");
+    await banAuthor(services, "guild-1", "hash-1", 42);
+    expect(cache.deletedKeys).toContain("confessions:ban:guild-1:hash-1");
 
-    expect(await isBanned(mock.services, "guild-1", "hash-1")).toBe(true);
-    expect(mock.counts().moduleDataGetCalls).toBe(2);
+    expect(await isBanned(services, "guild-1", "hash-1")).toBe(true);
 
-    await unbanAuthor(mock.services, "guild-1", "hash-1");
-    expect(await isBanned(mock.services, "guild-1", "hash-1")).toBe(false);
-    expect(mock.counts().moduleDataGetCalls).toBe(3);
+    await unbanAuthor(services, "guild-1", "hash-1");
+    expect(await isBanned(services, "guild-1", "hash-1")).toBe(false);
   });
 
   it("caches hasReplyDmOptOut and invalidates on setReplyDmOptOut using authorHash", async () => {
-    const mock = createMockServices({
-      initialData: { "guild-1:_:salt": "fixed-salt-for-dmopt" },
-    });
+    const { services, cache } = createServices();
+    await services.data.guild("guild-1").set("salt", "fixed-salt-for-dmopt");
 
-    const expectedHash = await authorHashFor(mock.services, "guild-1", "user-1");
+    const expectedHash = await authorHashFor(services, "guild-1", "user-1");
 
-    expect(await hasReplyDmOptOut(mock.services, "guild-1", "user-1")).toBe(
-      false,
-    );
-    expect(await hasReplyDmOptOut(mock.services, "guild-1", "user-1")).toBe(
-      false,
-    );
-    // 1 salt read + 1 dmopt read (cached on second call)
-    expect(mock.counts().moduleDataGetCalls).toBe(2);
+    expect(await hasReplyDmOptOut(services, "guild-1", "user-1")).toBe(false);
+    expect(await hasReplyDmOptOut(services, "guild-1", "user-1")).toBe(false);
 
-    await setReplyDmOptOut(mock.services, "guild-1", "user-1", true);
-    expect(mock.cacheDeletes).toContain(
+    await setReplyDmOptOut(services, "guild-1", "user-1", true);
+    expect(cache.deletedKeys).toContain(
       `confessions:dmopt:guild-1:${expectedHash}`,
     );
-    expect(mock.store.has(`guild-1:_:dmopt:${expectedHash}`)).toBe(true);
-    expect(mock.store.has("guild-1:_:dmopt:user-1")).toBe(false);
+    expect(
+      await services.data.guild("guild-1").get(`dmopt:${expectedHash}`),
+    ).not.toBeNull();
+    expect(
+      await services.data.guild("guild-1").get("dmopt:user-1"),
+    ).toBeNull();
 
-    expect(await hasReplyDmOptOut(mock.services, "guild-1", "user-1")).toBe(
-      true,
-    );
-    expect(mock.counts().moduleDataGetCalls).toBe(3);
+    expect(await hasReplyDmOptOut(services, "guild-1", "user-1")).toBe(true);
 
-    await setReplyDmOptOut(mock.services, "guild-1", "user-1", false);
-    expect(await hasReplyDmOptOut(mock.services, "guild-1", "user-1")).toBe(
-      false,
-    );
-    expect(mock.counts().moduleDataGetCalls).toBe(4);
+    await setReplyDmOptOut(services, "guild-1", "user-1", false);
+    expect(await hasReplyDmOptOut(services, "guild-1", "user-1")).toBe(false);
   });
 });
 
 describe("listRecentConfessions bounded range", () => {
-  it("returns empty array when counter is 0 without calling moduleData.list", async () => {
-    const mock = createMockServices();
-    const items = await listRecentConfessions(mock.services, "guild-1");
+  it("returns empty array when counter is 0", async () => {
+    const { services } = createServices();
+    const items = await listRecentConfessions(services, "guild-1");
     expect(items).toEqual([]);
-    expect(mock.counts().moduleDataListCalls).toBe(0);
   });
 
   it("queries bounded [counter - 999 .. counter] in descending order", async () => {
-    const initialData: Record<string, unknown> = {
-      "guild-1:_:counter": 1005,
-    };
+    const { services } = createServices();
+    const scope = services.data.guild("guild-1");
+    await scope.set("counter", 1005);
     for (let n = 1; n <= 1005; n += 1) {
-      initialData[`guild-1:_:c:${n}`] = {
+      await scope.set(`c:${n}`, {
         messageId: `msg-${n}`,
         channelId: "ch-1",
         threadId: null,
-      };
+      });
     }
-    const mock = createMockServices({ initialData });
 
-    const items = await listRecentConfessions(mock.services, "guild-1");
+    const items = await listRecentConfessions(services, "guild-1");
     expect(items).toHaveLength(1000);
     expect(items[0]?.number).toBe(1005);
     expect(items[999]?.number).toBe(6);
-    expect(mock.counts().moduleDataListCalls).toBe(0);
   });
 });

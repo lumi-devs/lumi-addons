@@ -1,5 +1,5 @@
 {
-  "apiVersion": 2,
+  "apiVersion": 3,
   "name": "promoter",
   "displayName": "Promoter",
   "emoji": "📣",
@@ -52,6 +52,5 @@
   ],
   "requirements": [],
   "conflicts": [],
-  "capabilities": [],
   "endUserDataStatement": "Stores each member's promoter role grant timestamp and signal reason, plus guild-wide grant and revoke counters, to manage the role. Custom status text is processed live and never stored."
 }

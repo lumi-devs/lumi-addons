@@ -185,26 +185,17 @@ describe("salt rotation behavior (conceptual)", () => {
 });
 
 describe("cooldown key format", () => {
-  const ModuleName = "confessions";
-  
-  it("generates consistent cooldown keys", () => {
-    const guildId = "guild123";
-    const authorHash = "a".repeat(64);
-    const key = `${ModuleName}:cooldown:${guildId}:${authorHash}`;
-    expect(key).toBe(`confessions:cooldown:guild123:${authorHash}`);
-  });
+  const CooldownPrefix = "cooldown:";
 
-  it("different guilds have different cooldown keys", () => {
+  it("generates consistent cooldown keys", () => {
     const authorHash = "a".repeat(64);
-    const key1 = `${ModuleName}:cooldown:guild1:${authorHash}`;
-    const key2 = `${ModuleName}:cooldown:guild2:${authorHash}`;
-    expect(key1).not.toBe(key2);
+    const key = `${CooldownPrefix}${authorHash}`;
+    expect(key).toBe(`cooldown:${authorHash}`);
   });
 
   it("different author hashes have different cooldown keys", () => {
-    const guildId = "guild123";
-    const key1 = `${ModuleName}:cooldown:${guildId}:${"a".repeat(64)}`;
-    const key2 = `${ModuleName}:cooldown:${guildId}:${"b".repeat(64)}`;
+    const key1 = `${CooldownPrefix}${"a".repeat(64)}`;
+    const key2 = `${CooldownPrefix}${"b".repeat(64)}`;
     expect(key1).not.toBe(key2);
   });
 });
@@ -218,11 +209,10 @@ describe("ban key format", () => {
     expect(key).toBe(`ban:${authorHash}`);
   });
 
-  it("ban key is guild-scoped via moduleData target", () => {
-    // Ban records are stored at GuildTarget (_) with prefix ban:
-    // This means they are per-guild, not global
-    const key = `${BanPrefix}"a".repeat(64)`;
+  it("keys ban records by author hash only", () => {
+    const key = `${BanPrefix}${"a".repeat(64)}`;
     expect(key.startsWith("ban:")).toBe(true);
+    expect(key).not.toContain("guild");
   });
 });
 
@@ -335,14 +325,6 @@ describe("meta key constant", () => {
   });
 });
 
-describe("GuildTarget constant", () => {
-  const GuildTarget = "_";
-
-  it("is underscore", () => {
-    expect(GuildTarget).toBe("_");
-  });
-});
-
 describe("SaltKey constant", () => {
   const SaltKey = "salt";
 
@@ -360,12 +342,11 @@ describe("CounterKey constant", () => {
 });
 
 describe("ReportClaimKey format", () => {
-  const ModuleName = "confessions";
+  const ReportClaimPrefix = "report-claim:";
 
   it("generates correct report claim key", () => {
-    const guildId = "guild123";
     const key = "reported:42";
-    const claimKey = `${ModuleName}:report-claim:${guildId}:${key}`;
-    expect(claimKey).toBe("confessions:report-claim:guild123:reported:42");
+    const claimKey = `${ReportClaimPrefix}${key}`;
+    expect(claimKey).toBe("report-claim:reported:42");
   });
 });

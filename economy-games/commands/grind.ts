@@ -19,9 +19,9 @@ import {
   cooldownMinutesFor,
   Grinds,
   getConfig,
-  ModuleName,
   rollGrind,
 } from "../data.js";
+import { economyLedger } from "../economy.js";
 import { grindResultCard } from "../ui.js";
 
 async function runGrind(
@@ -31,11 +31,11 @@ async function runGrind(
   name: string,
   description: string,
 ): Promise<void> {
-  const guildId = requireGuildId(interaction);
-  if (!services.modules.isEnabled(guildId, ModuleName)) {
+  const guildId = requireGuildId(interaction.guildId);
+  if (!guildId) {
     await interaction.reply(
       ephemeralCard(
-        makeErrorCard("Module Disabled", "Economy Games is disabled here."),
+        makeErrorCard("Server Only", "Grinds only work inside a server."),
       ),
     );
     return;
@@ -66,7 +66,7 @@ async function runGrind(
 
   const definition = Grinds[kind];
   const outcome = rollGrind(definition);
-  await services.helpers.economy.credit(
+  await economyLedger(services).credit(
     guildId,
     interaction.user.id,
     outcome.total,

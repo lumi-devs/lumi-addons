@@ -1,4 +1,5 @@
-import { type ModuleServices, readTypedConfig } from "@lumi/module-kit";
+import { defineConfig } from "@lumi/addon-kit";
+import type { ModuleServices } from "@lumi/module-kit";
 import { z } from "zod";
 
 export const ModuleName = "confessions";
@@ -17,11 +18,15 @@ export const ConfigSchema = z.object({
 
 export type Config = z.infer<typeof ConfigSchema>;
 
+const ConfigStore = defineConfig({ key: ConfigKey, schema: ConfigSchema });
+
 export async function getConfig(
   services: ModuleServices,
   guildId: string,
 ): Promise<Config> {
-  return readTypedConfig(services, ConfigSchema, ConfigKey, guildId, {
-    fallback: ConfigSchema.parse({}),
-  });
+  try {
+    return await ConfigStore.get(services, guildId);
+  } catch {
+    return ConfigSchema.parse({});
+  }
 }

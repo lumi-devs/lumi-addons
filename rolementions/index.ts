@@ -1,14 +1,12 @@
-import {
-  defineModule,
-  type ModuleDefinition,
-} from "@lumi/module-kit";
+import { type AddonDefinition, defineAddon } from "@lumi/addon-kit";
 import { rolementionsCommand } from "./commands/rolementions.js";
 import { ConfigSchema, ModuleName } from "./config.js";
 import { messageCreateListener } from "./listeners/messageCreate.js";
 import { statsPaginationListener } from "./listeners/statsPagination.js";
+import { migrateLegacyBlocks } from "./migration.js";
 import { sweepTask } from "./tasks/sweep.js";
 
-const moduleDefinition: ModuleDefinition = defineModule({
+const moduleDefinition: AddonDefinition = defineAddon({
   name: ModuleName,
   displayName: "Role Mentions",
   emoji: "🛡️",
@@ -22,6 +20,14 @@ const moduleDefinition: ModuleDefinition = defineModule({
   tasks: [sweepTask],
   async onLoad() {
     return [];
+  },
+  async onReady(services) {
+    await migrateLegacyBlocks(services).catch((error: unknown) => {
+      services.observability.logger.warn(
+        "rolementions legacy block migration failed",
+        { error },
+      );
+    });
   },
   async onUnload() {},
 });

@@ -4,6 +4,10 @@ Auto-role for members who advertise the server. Members earn the configured
 promoter role by matching a term in their custom status, by wearing this
 server's native tag, or both. The role is removed when neither signal remains.
 
+## Compatibility
+
+Requires Lumi with add-on API v3 (`apiVersion: 3`).
+
 ## How it works
 
 - **Custom status** — any configured match term found in the member's custom
@@ -60,9 +64,9 @@ Grant and revoke log cards mention the member without pinging anyone.
 
 ## Privacy
 
-The module stores one durable record per member who was granted the role:
-the grant timestamp and the signal reason (`custom status`, `server tag`, or
-both). Guild-wide `grants` and `revokes` counters are also stored. Custom status
+The module stores one guild-scoped record per member who was granted the role,
+under `granted:<userId>`: the grant timestamp and the signal reason (`custom
+status`, `server tag`, or both). Guild-wide `grants` and `revokes` counters are also stored. Custom status
 text is read live from presence data for matching and is never persisted.
 
 Deleting a user's data removes that member's promoter grant record and removes

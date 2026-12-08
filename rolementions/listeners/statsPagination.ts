@@ -10,7 +10,7 @@ import type { ButtonInteraction } from "discord.js";
 import { ModuleName } from "../config.js";
 import {
   getRoleDailyCounts,
-  getTodayCounts,
+  getTodayRankedMentions,
 } from "../data.js";
 import {
   buildRoleStatsCard,
@@ -73,17 +73,7 @@ export const statsPaginationListener: ListenerDefinition = {
 
     try {
       if (mode === "top") {
-        const counts = await getTodayCounts(services, guildId);
-        const entries = [...counts.entries()]
-          .map(([roleId, count]) => ({
-            roleId,
-            roleName: guild.roles.cache.get(roleId)?.name ?? null,
-            count,
-          }))
-          .sort(
-            (a, b) =>
-              b.count - a.count || a.roleId.localeCompare(b.roleId),
-          );
+        const entries = await getTodayRankedMentions(services, guild);
         const totalMentions = entries.reduce(
           (sum, entry) => sum + entry.count,
           0,

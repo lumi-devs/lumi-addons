@@ -1,10 +1,10 @@
 import { type TaskDefinition, withTryKeyLock } from "@lumi/module-kit";
 import {
-  type DragRequest,
+  listPendingRequests,
   ModuleName,
-  PendingKey,
   SweepGraceMs,
   savePendingRequest,
+  takePendingRequest,
 } from "../data.js";
 import { editRequestCard, expiredCard } from "../ui.js";
 
@@ -18,39 +18,46 @@ export const expireSweepTask: TaskDefinition = {
       `${ModuleName}:task:expire-sweep`,
       90_000,
       async () => {
-        const rows = await services.helpers.moduleData.list<DragRequest>({
-          moduleName: ModuleName,
-          key: PendingKey,
-          limit: 5_000,
-        });
         const now = Date.now();
 
-        for (const row of rows) {
-          const request = row.value;
-          if (!request || request.expiresAt > now) continue;
+        for (const guildId of services.client.guilds.cache.keys()) {
+          if (!services.modules.isEnabled(guildId, ModuleName)) continue;
 
-          try {
-            const claimed = await services.helpers.moduleData.take<DragRequest>(
-              row.guildId,
-              ModuleName,
-              request.requesterId,
-              PendingKey,
-            );
-            if (!claimed) continue;
-            if (claimed.expiresAt > now) {
-              await savePendingRequest(
-                services,
-                claimed,
-                claimed.expiresAt - now + SweepGraceMs,
+          const pending = await listPendingRequests(services, guildId).catch(
+            (error) => {
+              services.observability.logger.warn(
+                "dragme expiry sweep failed",
+                { guildId, error },
               );
-              continue;
+              return [];
+            },
+          );
+
+          for (const { requesterId, request } of pending) {
+            if (request.expiresAt > now) continue;
+
+            try {
+              const claimed = await takePendingRequest(
+                services,
+                guildId,
+                requesterId,
+              );
+              if (!claimed) continue;
+              if (claimed.expiresAt > now) {
+                await savePendingRequest(
+                  services,
+                  claimed,
+                  claimed.expiresAt - now + SweepGraceMs,
+                );
+                continue;
+              }
+              await editRequestCard(services, claimed, expiredCard(claimed));
+            } catch (error) {
+              services.observability.logger.warn(
+                "dragme expiry sweep failed",
+                { guildId, error },
+              );
             }
-            await editRequestCard(services, claimed, expiredCard(claimed));
-          } catch (error) {
-            services.observability.logger.warn("dragme expiry sweep failed", {
-              guildId: row.guildId,
-              error,
-            });
           }
         }
       },

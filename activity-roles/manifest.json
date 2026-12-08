@@ -1,5 +1,5 @@
 {
-  "apiVersion": 2,
+  "apiVersion": 3,
   "name": "activity-roles",
   "displayName": "Activity Roles",
   "emoji": "🎮",
@@ -11,6 +11,5 @@
   "configFields": [],
   "requirements": [],
   "conflicts": [],
-  "capabilities": [],
   "endUserDataStatement": "Stores the role IDs this add-on granted to each member, keyed by user ID per server, so roles can be revoked safely. Removed when a member's data is deleted."
 }

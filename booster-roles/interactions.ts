@@ -10,7 +10,6 @@ import {
   makeErrorCard,
   makeInfoCard,
   makeSuccessCard,
-  noPingCard,
 } from "@lumi/ui";
 import type {
   ButtonInteraction,
@@ -85,12 +84,10 @@ async function announceCreation(
     .catch(() => null);
   if (!channel?.isSendable()) return;
 
-  const card = noPingCard(
-    makeInfoCard("✨ New Booster Role", [
-      `<@${member.id}> just created <@&${role.id}>.`,
-      "Boost the server to create your own custom role.",
-    ]),
-  );
+  const card = makeInfoCard("✨ New Booster Role", [
+    `<@${member.id}> just created <@&${role.id}>.`,
+    "Boost the server to create your own custom role.",
+  ]);
   await channel.send(cardCreateOptions(card)).catch(() => undefined);
 }
 
@@ -159,7 +156,7 @@ async function handleCreateModal(
 
   await interaction.editReply(
     ephemeralCard(
-      noPingCard(buildOwnerPanel(result.record, result.role, config)),
+      buildOwnerPanel(result.record, result.role, config),
     ),
   );
   await announceCreation(services, config, member, result.role);
@@ -193,7 +190,7 @@ async function handleRenameModal(
   const refreshed = (await fetchRole(guild, owned.role.id)) ?? owned.role;
   await interaction.editReply(
     ephemeralCard(
-      noPingCard(buildOwnerPanel(owned.record, refreshed, config)),
+      buildOwnerPanel(owned.record, refreshed, config),
     ),
   );
 }
@@ -225,7 +222,7 @@ async function handleColorModal(
   const refreshed = (await fetchRole(guild, owned.role.id)) ?? owned.role;
   await interaction.editReply(
     ephemeralCard(
-      noPingCard(buildOwnerPanel(owned.record, refreshed, config)),
+      buildOwnerPanel(owned.record, refreshed, config),
     ),
   );
 }
@@ -260,9 +257,7 @@ async function handleShareSelect(
 
   await interaction.editReply(
     ephemeralCard(
-      noPingCard(
-        makeSuccessCard("Role Shared", `<@${targetId}> now has your role.`),
-      ),
+      makeSuccessCard("Role Shared", `<@${targetId}> now has your role.`),
     ),
   );
 }
@@ -288,7 +283,7 @@ async function handleManageShares(
 
   await interaction.editReply(
     ephemeralCard(
-      noPingCard(buildManageSharesPanel(interaction.user.id, options)),
+      buildManageSharesPanel(interaction.user.id, options),
     ),
   );
 }
@@ -336,11 +331,9 @@ async function handleUnshare(
 
   await interaction.editReply(
     ephemeralCard(
-      noPingCard(
-        makeSuccessCard(
-          "Share Removed",
-          `<@${targetId}> no longer has your role.`,
-        ),
+      makeSuccessCard(
+        "Share Removed",
+        `<@${targetId}> no longer has your role.`,
       ),
     ),
   );
@@ -381,11 +374,9 @@ async function handleRenounce(
 
   await interaction.editReply(
     ephemeralCard(
-      noPingCard(
-        makeSuccessCard(
-          "Role Renounced",
-          `You no longer have <@&${roleId}>.`,
-        ),
+      makeSuccessCard(
+        "Role Renounced",
+        `You no longer have <@&${roleId}>.`,
       ),
     ),
   );
@@ -406,10 +397,18 @@ export async function handleBoosterRoleInteraction(
   const parsed = parseInteractionId(interaction.customId);
   if (!parsed) return;
 
-  const guildId = requireGuildId(
-    interaction,
-    "Booster roles only work inside a server.",
-  );
+  const guildId = requireGuildId(interaction.guildId);
+  if (!guildId) {
+    await interaction.reply(
+      ephemeralCard(
+        makeErrorCard(
+          "Server Only",
+          "Booster roles only work inside a server.",
+        ),
+      ),
+    );
+    return;
+  }
   if (!services.modules.isEnabled(guildId, ModuleName)) {
     await interaction.reply(
       ephemeralCard(
@@ -438,12 +437,10 @@ export async function handleBoosterRoleInteraction(
       const page = Number.parseInt(parsed.rest[1] ?? "0", 10);
       await interaction.editReply(
         ephemeralCard(
-          noPingCard(
-            buildBlacklistPageCard(
-              records,
-              Number.isFinite(page) ? page : 0,
-              interaction.user.id,
-            ),
+          buildBlacklistPageCard(
+            records,
+            Number.isFinite(page) ? page : 0,
+            interaction.user.id,
           ),
         ),
       );
@@ -597,9 +594,7 @@ export async function handleBoosterRoleInteraction(
         }
         await interaction.editReply(
           ephemeralCard(
-            noPingCard(
-              buildDeleteConfirmPanel(interaction.user.id, owned.role),
-            ),
+            buildDeleteConfirmPanel(interaction.user.id, owned.role),
           ),
         );
         return;
@@ -672,9 +667,7 @@ export async function handleBoosterRoleInteraction(
         }
         await interaction.editReply(
           ephemeralCard(
-            noPingCard(
-              buildOwnerPanel(owned.record, owned.role, config),
-            ),
+            buildOwnerPanel(owned.record, owned.role, config),
           ),
         );
         return;
@@ -710,13 +703,11 @@ export async function handleBoosterRoleInteraction(
           : null;
         await interaction.editReply(
           ephemeralCard(
-            noPingCard(
-              buildSharedPanel(
-                interaction.user.id,
-                views,
-                Boolean(member && isEligible(member, config)),
-                Number.isFinite(page) ? page : 0,
-              ),
+            buildSharedPanel(
+              interaction.user.id,
+              views,
+              Boolean(member && isEligible(member, config)),
+              Number.isFinite(page) ? page : 0,
             ),
           ),
         );
@@ -733,9 +724,7 @@ export async function handleBoosterRoleInteraction(
         if (owned) {
           await interaction.editReply(
             ephemeralCard(
-              noPingCard(
-                buildOwnerPanel(owned.record, owned.role, config),
-              ),
+              buildOwnerPanel(owned.record, owned.role, config),
             ),
           );
           return;
@@ -757,12 +746,10 @@ export async function handleBoosterRoleInteraction(
         if (member && isEligible(member, config)) {
           await interaction.editReply(
             ephemeralCard(
-              noPingCard(
-                buildCreatePanel(
-                  interaction.user.id,
-                  config,
-                  views.length > 0,
-                ),
+              buildCreatePanel(
+                interaction.user.id,
+                config,
+                views.length > 0,
               ),
             ),
           );
@@ -771,7 +758,7 @@ export async function handleBoosterRoleInteraction(
         if (views.length > 0) {
           await interaction.editReply(
             ephemeralCard(
-              noPingCard(buildSharedPanel(interaction.user.id, views)),
+              buildSharedPanel(interaction.user.id, views),
             ),
           );
           return;
@@ -797,9 +784,7 @@ export async function handleBoosterRoleInteraction(
         if (owned) {
           await interaction.editReply(
             ephemeralCard(
-              noPingCard(
-                buildOwnerPanel(owned.record, owned.role, config),
-              ),
+              buildOwnerPanel(owned.record, owned.role, config),
             ),
           );
           return;
@@ -831,12 +816,10 @@ export async function handleBoosterRoleInteraction(
           : null;
         await interaction.editReply(
           ephemeralCard(
-            noPingCard(
-              buildSharedPanel(
-                interaction.user.id,
-                views,
-                Boolean(member && isEligible(member, config)),
-              ),
+            buildSharedPanel(
+              interaction.user.id,
+              views,
+              Boolean(member && isEligible(member, config)),
             ),
           ),
         );

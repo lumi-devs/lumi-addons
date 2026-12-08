@@ -1,14 +1,14 @@
-import {
-  defineModule,
-  type ModuleDefinition,
-} from "@lumi/module-kit";
+import { defineAddon, deleteUserData } from "@lumi/addon-kit";
+import type { ModuleDefinition } from "@lumi/module-kit";
 import { dragmeCommand } from "./commands/dragme.js";
 import { ConfigSchema } from "./config.js";
-import { type DragRequest, ModuleName, PendingKey } from "./data.js";
+import { type DragRequest, ModuleName, PendingPrefix } from "./data.js";
 import { interactionsListener } from "./listeners/interactions.js";
 import { expireSweepTask } from "./tasks/sweep.js";
 
-const dragmeModule: ModuleDefinition = defineModule({
+const ExportLimit = 5_000;
+
+const dragmeModule: ModuleDefinition = defineAddon({
   name: ModuleName,
   displayName: "Drag Me",
   emoji: "🫳",
@@ -18,41 +18,57 @@ const dragmeModule: ModuleDefinition = defineModule({
   config: ConfigSchema,
   dataLifecycle: {
     async exportUserData(services, guildId, userId) {
-      const entries = await services.helpers.moduleData.list<DragRequest>({
-        guildId,
-        moduleName: ModuleName,
-        key: PendingKey,
-      });
-      return entries.filter(
-        (entry) =>
-          entry.targetId === userId ||
-          entry.value?.targetUserId === userId,
-      );
+      const scope = services.data.guild(guildId);
+      const requests: DragRequest[] = [];
+      let after: string | undefined;
+
+      for (;;) {
+        const page = await scope.list<DragRequest>({
+          prefix: PendingPrefix,
+          limit: ExportLimit,
+          ...(after !== undefined ? { after } : {}),
+        });
+        for (const row of page.rows) {
+          if (
+            row.value.requesterId === userId ||
+            row.value.targetUserId === userId
+          ) {
+            requests.push(row.value);
+          }
+        }
+        const next = page.rows.at(-1)?.id;
+        if (!page.hasMore || next === undefined) break;
+        after = next;
+      }
+
+      return requests;
     },
     async deleteUserData(services, guildId, userId) {
-      const entries = await services.helpers.moduleData.list<DragRequest>({
-        guildId,
-        moduleName: ModuleName,
-        key: PendingKey,
-      });
+      const scope = services.data.guild(guildId);
       let deleted = 0;
-      for (const entry of entries) {
-        if (
-          entry.targetId === userId ||
-          entry.value?.targetUserId === userId
-        ) {
-          deleted += await services.helpers.moduleData.delete(
-            guildId,
-            ModuleName,
-            entry.targetId,
-            PendingKey,
-          );
+      let after: string | undefined;
+
+      for (;;) {
+        const page = await scope.list<DragRequest>({
+          prefix: PendingPrefix,
+          limit: ExportLimit,
+          ...(after !== undefined ? { after } : {}),
+        });
+        for (const row of page.rows) {
+          if (
+            row.value.requesterId !== userId &&
+            row.value.targetUserId !== userId
+          ) {
+            continue;
+          }
+          if (await scope.delete(row.key)) deleted += 1;
         }
+        const next = page.rows.at(-1)?.id;
+        if (!page.hasMore || next === undefined) break;
+        after = next;
       }
-      deleted += await services.helpers.moduleData.deleteForUser(
-        ModuleName,
-        userId,
-      );
+
+      deleted += (await deleteUserData(services, userId)).deleted;
       return { deleted };
     },
   },

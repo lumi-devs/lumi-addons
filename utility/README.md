@@ -2,6 +2,10 @@
 
 Small everyday tools: steal custom emojis into your server and translate text.
 
+## Compatibility
+
+Requires Lumi with add-on API v3 (`apiVersion: 3`).
+
 ## Commands
 
 | Command | Options | Description |
@@ -33,7 +37,7 @@ The invoker and the bot both need **Manage Emojis and Stickers**. Animated emoji
 - Output is truncated to 3,800 characters.
 - Requests time out after 10 seconds.
 
-Translation uses the public Google Translate `gtx` endpoint (`translate.googleapis.com`). The text you submit is sent to Google for translation; Lumi does not cache or store it.
+Translation uses the public Google Translate `gtx` endpoint (`translate.googleapis.com`). The text you submit is sent to Google for translation. Successful results are cached in Redis for up to 10 minutes under a SHA-256 hash of the target language and text, so repeated requests do not hit Google again; nothing is written to module data.
 
 ## Permissions and intents
 
@@ -44,4 +48,4 @@ Translation uses the public Google Translate `gtx` endpoint (`translate.googleap
 
 ## Privacy
 
-No user data is stored. Emoji images are downloaded and uploaded in the moment, and translation text is forwarded to Google Translate only for that request. Nothing is written to module data.
+No user data is written to module data. Emoji images are downloaded and uploaded in the moment. Translation text is forwarded to Google Translate, and the translated result is cached in Redis for up to 10 minutes under a hash of the request.

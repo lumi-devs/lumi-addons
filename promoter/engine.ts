@@ -1,8 +1,8 @@
 import {
   canManageMember,
   canManageRole,
-  mapWithConcurrency,
   type ModuleServices,
+  mapWithConcurrency,
   withCoalescedKeyLock,
   withTryKeyLock,
 } from "@lumi/module-kit";
@@ -314,7 +314,7 @@ export async function sweepIfDue(
 
   const intervalMs = config.sweepIntervalMinutes * 60_000;
   const dueKey = `${ModuleName}:sweep:${guildId}`;
-  const claimed = await services.helpers.cache
+  const claimed = await services.locks
     .setNx(dueKey, String(Date.now()), intervalMs)
     .catch(() => false);
   if (!claimed) return false;
