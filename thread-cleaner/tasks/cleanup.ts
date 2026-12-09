@@ -1,11 +1,14 @@
 import {
+  errorMessage,
   isDiscordErrorCode,
   type ModuleServices,
+  mapWithConcurrency,
   type TaskDefinition,
   withKeyLock,
   withTryKeyLock,
 } from "@lumi/module-kit";
 import { ModuleName } from "../constants.js";
+import { removeThreadMembers } from "../members.js";
 import {
   deleteThreadState,
   readThreadState,
@@ -46,6 +49,13 @@ async function processThread(
         await deleteThreadState(services, guildId, threadId);
         return;
       }
+
+      await removeThreadMembers(services, channel).catch((error: unknown) => {
+        services.observability.logger.warn(
+          "thread-cleaner could not clear thread members",
+          { guildId, threadId, error: errorMessage(error) },
+        );
+      });
 
       if (current.action === "lock") {
         await channel.setLocked(true);
@@ -91,6 +101,9 @@ async function cleanupGuild(
     });
     cursor = page.rows.at(-1)?.id;
 
+    const invalidKeys: string[] = [];
+    const dueThreadIds: string[] = [];
+
     for (const entry of page.rows) {
       if (work >= budget) break;
       if (!services.modules.isEnabled(guildId, ModuleName)) return work;
@@ -98,14 +111,25 @@ async function cleanupGuild(
       const parsed = ThreadStateSchema.safeParse(entry.value);
       if (!parsed.success) {
         work += 1;
-        await deleteThreadState(services, guildId, entry.key);
+        invalidKeys.push(entry.key);
         continue;
       }
 
       if (parsed.data.dueAt > now) continue;
 
       work += 1;
-      await processThread(services, guildId, entry.key);
+      dueThreadIds.push(entry.key);
+    }
+
+    if (invalidKeys.length > 0) {
+      await mapWithConcurrency(invalidKeys, 5, (threadId) =>
+        deleteThreadState(services, guildId, threadId),
+      );
+    }
+    if (dueThreadIds.length > 0) {
+      await mapWithConcurrency(dueThreadIds, 5, (threadId) =>
+        processThread(services, guildId, threadId),
+      );
     }
 
     if (!page.hasMore || cursor === undefined) break;
@@ -133,14 +157,21 @@ export const cleanupTask: TaskDefinition = {
       const guild = ordered[i];
       if (!guild) continue;
       const budget = Math.ceil((BatchLimit - work) / (ordered.length - i));
-      const lockResult = await withTryKeyLock(
-        services,
-        `${ModuleName}:cleanup:${guild.id}`,
-        CleanupLockTtlMs,
-        () => cleanupGuild(services, guild.id, budget, now),
-      );
-      if (lockResult.acquired) {
-        work += lockResult.result;
+      try {
+        const lockResult = await withTryKeyLock(
+          services,
+          `${ModuleName}:cleanup:${guild.id}`,
+          CleanupLockTtlMs,
+          () => cleanupGuild(services, guild.id, budget, now),
+        );
+        if (lockResult.acquired) {
+          work += lockResult.result;
+        }
+      } catch (error) {
+        services.observability.logger.warn(
+          "thread-cleaner guild cleanup failed",
+          { guildId: guild.id, error },
+        );
       }
     }
   },

@@ -1,4 +1,5 @@
 import {
+  claimCooldown,
   type ListenerDefinition,
   type ModuleServices,
   withKeyLock,
@@ -16,6 +17,7 @@ import {
 export const messageCreateListener: ListenerDefinition = {
   event: Events.MessageCreate,
   async handler(message: Message, services: ModuleServices) {
+    if (message.author?.bot) return;
     if (!message.inGuild() || !message.channel.isThread()) return;
 
     const guildId = message.guildId;
@@ -23,10 +25,12 @@ export const messageCreateListener: ListenerDefinition = {
 
     const threadId = message.channel.id;
     const markerKey = `${ModuleName}:extend:${guildId}:${threadId}`;
-    const acquired = await services.locks
-      .setNx(markerKey, "1", ExtensionMarkerTtlMs)
-      .catch(() => true);
-    if (!acquired) return;
+    const claim = await claimCooldown(
+      services,
+      markerKey,
+      ExtensionMarkerTtlMs,
+    ).catch(() => ({ ok: true as const }));
+    if (!claim.ok) return;
 
     await withKeyLock(services, threadLockKey(guildId, threadId), async () => {
       const state = await readThreadState(services, guildId, threadId);

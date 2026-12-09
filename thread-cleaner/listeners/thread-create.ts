@@ -8,9 +8,10 @@ export const threadCreateListener: ListenerDefinition = {
   event: Events.ThreadCreate,
   async handler(
     thread: ThreadChannel,
-    _newlyCreated: boolean,
+    newlyCreated: boolean,
     services: ModuleServices,
   ) {
+    if (!newlyCreated) return;
     const guildId = thread.guildId;
     if (!guildId) return;
     if (!services.modules.isEnabled(guildId, ModuleName)) return;

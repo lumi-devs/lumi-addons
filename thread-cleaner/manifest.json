@@ -4,8 +4,8 @@
   "displayName": "Thread Cleaner",
   "emoji": "🧹",
   "category": "Moderation",
-  "description": "Automatically archives or locks threads after a configurable period of inactivity.",
-  "version": "2.0.0",
+  "description": "Clears thread members and archives or locks threads after a configurable period of inactivity.",
+  "version": "2.1.0",
   "entry": "index.ts",
   "configKey": "thread-cleaner-config",
   "configFields": [

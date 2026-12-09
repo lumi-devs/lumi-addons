@@ -1,6 +1,10 @@
-import type { ListenerDefinition, ModuleServices } from "@lumi/module-kit";
+import {
+  type ListenerDefinition,
+  type ModuleServices,
+  withKeyLock,
+} from "@lumi/module-kit";
 import { Events, type ThreadChannel } from "discord.js";
-import { deleteThreadState } from "../state.js";
+import { deleteThreadState, threadLockKey } from "../state.js";
 
 export const threadDeleteListener: ListenerDefinition = {
   event: Events.ThreadDelete,
@@ -8,6 +12,8 @@ export const threadDeleteListener: ListenerDefinition = {
     const guildId = thread.guildId;
     if (!guildId) return;
 
-    await deleteThreadState(services, guildId, thread.id);
+    await withKeyLock(services, threadLockKey(guildId, thread.id), () =>
+      deleteThreadState(services, guildId, thread.id),
+    );
   },
 };

@@ -1,4 +1,5 @@
 import { type AddonDefinition, defineAddon } from "@lumi/addon-kit";
+import { sweepCommand } from "./commands/sweep.js";
 import { ConfigSchema } from "./config.js";
 import { ModuleName } from "./constants.js";
 import { messageCreateListener } from "./listeners/message-create.js";
@@ -11,20 +12,16 @@ const threadCleanerModule: AddonDefinition = defineAddon({
   displayName: "Thread Cleaner",
   emoji: "🧹",
   description:
-    "Automatically archives or locks threads after a configurable period of inactivity.",
-  version: "2.0.0",
+    "Clears thread members and archives or locks threads after a configurable period of inactivity.",
+  version: "2.1.0",
   config: ConfigSchema,
-  commands: [],
+  commands: [sweepCommand],
   listeners: [
     threadCreateListener,
     messageCreateListener,
     threadDeleteListener,
   ],
   tasks: [cleanupTask],
-  async onLoad() {
-    return [];
-  },
-  async onUnload() {},
 });
 
 export default threadCleanerModule;

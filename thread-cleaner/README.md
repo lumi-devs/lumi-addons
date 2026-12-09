@@ -1,6 +1,6 @@
 # Thread Cleaner
 
-Automatically archives or locks threads after a configurable period of inactivity.
+Clears thread members, then archives or locks threads after a configurable period of inactivity.
 
 ## Compatibility
 
@@ -8,9 +8,15 @@ Requires Lumi with add-on API v3 (`apiVersion: 3`).
 
 ## How it works
 
-When a thread is created under an enabled parent channel, Thread Cleaner records its cleanup deadline. Every message posted in a tracked thread pushes that deadline back, at most once per 60 seconds per thread. Every five minutes a sweep archives threads whose deadline has passed, or locks them and then archives them when the configured action is `lock`.
+When a thread is created under an enabled parent channel, Thread Cleaner records its cleanup deadline. Every message posted in a tracked thread pushes that deadline back, at most once per 60 seconds per thread. Every five minutes a sweep removes the thread's human members, then archives it, or locks it before archiving when the configured action is `lock`. Bots and Thread Cleaner itself stay as members.
 
 Each sweep processes every enabled guild and caps work per guild, so a busy server cannot crowd out cleanup in other servers. Tracking records are read in keyset pages, so guilds with more records than one page are fully scanned instead of only seeing the first page. Processed threads are removed from tracking immediately, so a thread is only cleaned up once. If a thread is deleted manually, its tracking record is removed. Missing threads and unknown-channel API errors are treated as stale and their records are discarded.
+
+## `/sweep`
+
+`/sweep` removes every human member from each active thread under the channel it is run in, then archives the threads (locking first when the configured action is `lock`). It also works when run inside a thread, using that thread's parent channel. Bots are kept, and the summary reports removed members, kept bots, archived threads, and failures. The ephemeral reply updates every couple of seconds with a progress bar, the thread count, and the thread currently being cleaned.
+
+The command is hidden from members who cannot manage messages: it sets `Manage Messages` as the default permission and enforces the same permission at runtime. The bot needs **Manage Threads**.
 
 ## Configuration
 
@@ -24,7 +30,7 @@ The inactivity duration is read from the current configuration whenever a messag
 
 ## Permissions and intents
 
-Thread Cleaner needs the **Manage Threads** permission in the enabled parent channels and their threads. It uses the Guilds and GuildMessages gateway intents. Message content is never read or stored.
+Thread Cleaner needs the **Manage Threads** permission in the enabled parent channels and their threads to remove members and archive threads. It uses the Guilds, GuildMembers, and GuildMessages gateway intents. Message content is never read or stored.
 
 ## Privacy
 

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import type { ModuleServices, ScopedDataAccessor } from "@lumi/module-kit";
 import { createMockModuleServices } from "@lumi/module-kit/testing";
-import type { Client, Message } from "discord.js";
+import { type Client, Collection, type Message } from "discord.js";
 import { ConfigKey, ModuleName } from "../constants.js";
 import { messageCreateListener } from "../listeners/message-create.js";
 import { type ThreadState, ThreadStateSchema } from "../state.js";
@@ -262,6 +262,46 @@ describe("cleanupTask", () => {
     expect(fetchCount).toBe(1);
     expect(archiveCount).toBe(1);
     expect(deleteCount).toBe(1);
+  });
+
+  it("clears human members before archiving", async () => {
+    const events: string[] = [];
+    const dueState: ThreadState = {
+      parentId: "parent-1",
+      dueAt: Date.now() - 1_000,
+      action: "archive",
+      createdAt: Date.now() - 60_000,
+    };
+
+    const services = await createTestServices({
+      initialState: dueState,
+      onFetchChannel: async () => ({
+        id: "thread-1",
+        guildId: "guild-1",
+        isThread: () => true,
+        archived: false,
+        members: {
+          fetch: async () =>
+            new Collection([
+              ["human-1", { id: "human-1", guildMember: { user: { bot: false } } }],
+              ["bot-1", { id: "bot-1", guildMember: { user: { bot: true } } }],
+            ]),
+          remove: async (id: string) => {
+            events.push(`remove:${id}`);
+          },
+        },
+        setLocked: async () => {
+          events.push("lock");
+        },
+        setArchived: async () => {
+          events.push("archive");
+        },
+      }),
+    });
+
+    await cleanupTask.handler(services);
+
+    expect(events).toEqual(["remove:human-1", "archive"]);
   });
 
   it("skips channels.fetch when cached thread is already archived", async () => {
