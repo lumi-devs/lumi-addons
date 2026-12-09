@@ -49,7 +49,7 @@ interface SweepTotals {
   failed: number;
 }
 
-interface ProgressState {
+export interface ProgressState {
   readonly totals: SweepTotals;
   readonly total: number;
   readonly current: string | null;
@@ -70,7 +70,7 @@ function progressBar(done: number, total: number): string {
   return `${FilledBlock.repeat(full)}${PartialBlocks[remainder] ?? ""}${EmptyBlock.repeat(empty)}`;
 }
 
-function progressCard(state: ProgressState): CardReply {
+export function progressCard(state: ProgressState): CardReply {
   const percent =
     state.total > 0 ? Math.round((state.totals.threads / state.total) * 100) : 0;
   const body = [
