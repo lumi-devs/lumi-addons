@@ -49,6 +49,7 @@ import {
   requireEnabledGuild,
   resolveReplyChannel,
   sendModeratorAudit,
+  showModal,
 } from "../helpers.js";
 
 export async function handleReplyButton(
@@ -60,7 +61,12 @@ export async function handleReplyButton(
   const guildId = await requireEnabledGuild(interaction, services);
   if (!guildId) return;
 
-  const record = await getConfession(services, guildId, number);
+  const [record, parent, authorHash, config] = await Promise.all([
+    getConfession(services, guildId, number),
+    parentPath ? getReply(services, guildId, parentPath) : null,
+    authorHashFor(services, guildId, interaction.user.id),
+    getConfig(services, guildId),
+  ]);
   if (!record) {
     await replyEphemeral(
       interaction,
@@ -72,21 +78,17 @@ export async function handleReplyButton(
     return;
   }
 
-  if (parentPath) {
-    const parent = await getReply(services, guildId, parentPath);
-    if (!parent) {
-      await replyEphemeral(
-        interaction,
-        makeErrorCard(
-          "Not Found",
-          `Reply #${parentPath} no longer exists in this server.`,
-        ),
-      );
-      return;
-    }
+  if (parentPath && !parent) {
+    await replyEphemeral(
+      interaction,
+      makeErrorCard(
+        "Not Found",
+        `Reply #${parentPath} no longer exists in this server.`,
+      ),
+    );
+    return;
   }
 
-  const authorHash = await authorHashFor(services, guildId, interaction.user.id);
   if (await isBanned(services, guildId, authorHash)) {
     await replyEphemeral(
       interaction,
@@ -98,8 +100,9 @@ export async function handleReplyButton(
     return;
   }
 
-  const config = await getConfig(services, guildId);
-  await interaction.showModal(
+  await showModal(
+    interaction,
+    services,
     parentPath
       ? buildReplyToReplyModal(number, parentPath, config.allowImages)
       : buildReplyModal(number, config.allowImages),

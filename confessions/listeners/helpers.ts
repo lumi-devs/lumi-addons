@@ -1,4 +1,4 @@
-import type { ModuleServices } from "@lumi/module-kit";
+import { isDiscordErrorCode, type ModuleServices } from "@lumi/module-kit";
 import {
   type CardReply,
   cardCreateOptions,
@@ -8,8 +8,11 @@ import {
   makeWarningCard,
 } from "@lumi/ui";
 import {
+  type ButtonInteraction,
+  type ChatInputCommandInteraction,
   type Interaction,
   MessageFlags,
+  type ModalBuilder,
   type SendableChannels,
 } from "discord.js";
 import { ModuleName } from "../config.js";
@@ -24,6 +27,22 @@ export async function deferEphemeral(
   await interaction
     .deferReply({ flags: MessageFlags.Ephemeral })
     .catch(() => undefined);
+}
+
+export async function showModal(
+  interaction: ButtonInteraction | ChatInputCommandInteraction,
+  services: ModuleServices,
+  modal: ModalBuilder,
+): Promise<void> {
+  try {
+    await interaction.showModal(modal);
+  } catch (error) {
+    if (!isDiscordErrorCode(error, 10062)) throw error;
+    services.observability.logger.warn(
+      "confession modal could not open because the interaction expired",
+      { guildId: interaction.guildId ?? undefined },
+    );
+  }
 }
 
 export async function replyEphemeral(

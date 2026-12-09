@@ -1,9 +1,13 @@
 import type { ModuleServices } from "@lumi/module-kit";
-import { ephemeralCard, makeErrorCard, makeWarningCard } from "@lumi/ui";
+import { makeErrorCard, makeWarningCard } from "@lumi/ui";
 import type { ButtonInteraction, ChatInputCommandInteraction } from "discord.js";
 import { getConfig } from "./config.js";
 import { authorHashFor, isBanned, onCooldown } from "./data.js";
-import { requireEnabledGuild } from "./listeners/helpers.js";
+import {
+  replyEphemeral,
+  requireEnabledGuild,
+  showModal,
+} from "./listeners/helpers.js";
 import { buildConfessModal } from "./ui.js";
 
 type ModalSource = ButtonInteraction | ChatInputCommandInteraction;
@@ -15,63 +19,59 @@ export async function openConfessModal(
   const guildId = await requireEnabledGuild(interaction, services);
   if (!guildId) return;
 
-  const config = await getConfig(services, guildId);
+  const [config, authorHash] = await Promise.all([
+    getConfig(services, guildId),
+    authorHashFor(services, guildId, interaction.user.id),
+  ]);
   if (!config.confessionChannelId) {
-    await interaction.reply(
-      ephemeralCard(
-        makeWarningCard(
-          "Not Configured",
-          "An administrator needs to choose a confession channel first.",
-        ),
+    await replyEphemeral(
+      interaction,
+      makeWarningCard(
+        "Not Configured",
+        "An administrator needs to choose a confession channel first.",
       ),
     );
     return;
   }
 
-  const [channel, authorHash] = await Promise.all([
+  const [channel, banned, cooling] = await Promise.all([
     services.client.channels
       .fetch(config.confessionChannelId)
       .catch(() => null),
-    authorHashFor(services, guildId, interaction.user.id),
+    isBanned(services, guildId, authorHash),
+    onCooldown(services, guildId, authorHash),
   ]);
   if (!channel?.isSendable()) {
-    await interaction.reply(
-      ephemeralCard(
-        makeErrorCard(
-          "Channel Unavailable",
-          "The confession channel is missing or I cannot send messages there.",
-        ),
+    await replyEphemeral(
+      interaction,
+      makeErrorCard(
+        "Channel Unavailable",
+        "The confession channel is missing or I cannot send messages there.",
       ),
     );
     return;
   }
 
-  const [banned, cooling] = await Promise.all([
-    isBanned(services, guildId, authorHash),
-    onCooldown(services, guildId, authorHash),
-  ]);
   if (banned) {
-    await interaction.reply(
-      ephemeralCard(
-        makeErrorCard(
-          "Blocked",
-          "You can no longer submit confessions in this server.",
-        ),
+    await replyEphemeral(
+      interaction,
+      makeErrorCard(
+        "Blocked",
+        "You can no longer submit confessions in this server.",
       ),
     );
     return;
   }
   if (cooling) {
-    await interaction.reply(
-      ephemeralCard(
-        makeWarningCard(
-          "Slow Down",
-          `Please wait before your next confession (cooldown: ${config.cooldownMinutes} minute${config.cooldownMinutes === 1 ? "" : "s"}).`,
-        ),
+    await replyEphemeral(
+      interaction,
+      makeWarningCard(
+        "Slow Down",
+        `Please wait before your next confession (cooldown: ${config.cooldownMinutes} minute${config.cooldownMinutes === 1 ? "" : "s"}).`,
       ),
     );
     return;
   }
 
-  await interaction.showModal(buildConfessModal(config.allowImages));
+  await showModal(interaction, services, buildConfessModal(config.allowImages));
 }
