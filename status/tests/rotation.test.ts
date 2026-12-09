@@ -72,7 +72,6 @@ function createTestServices(options?: {
     };
   }
 
-  (services.locks as { distributed: boolean }).distributed = true;
   services.locks.takeLock = async (key: string, ttlMs: number) => {
     lockCalls.push({ op: "takeLock", key, ttlMs });
     if (options?.takeLockResult === false) return null;

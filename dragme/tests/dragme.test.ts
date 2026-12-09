@@ -32,7 +32,6 @@ function createMockServices(
   options: {
     config?: unknown;
     configError?: Error;
-    distributedLock?: boolean;
     takeLockResult?: (() => Promise<void>) | null;
   } = {},
 ) {
@@ -67,10 +66,6 @@ function createMockServices(
     },
   });
 
-  if (options.distributedLock !== undefined) {
-    (services.locks as { distributed: boolean }).distributed =
-      options.distributedLock;
-  }
   if (options.takeLockResult !== undefined) {
     services.locks.takeLock = async () => options.takeLockResult ?? null;
   }
@@ -313,7 +308,6 @@ describe("dragme creation lock", () => {
 describe("expireSweepTask lock", () => {
   it("skips sweep when distributed lock is already held", async () => {
     const { services, getDataReads } = createMockServices({
-      distributedLock: true,
       takeLockResult: null,
     });
 

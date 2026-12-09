@@ -16,7 +16,6 @@ interface TestOptions {
   onModuleDataSet?: (value: unknown) => void;
   onModuleDataDelete?: (targetId: string) => void;
   onConfigRead?: () => void;
-  distributedCache?: boolean;
 }
 
 function instrumentAccessor(
@@ -69,10 +68,6 @@ async function createTestServices(options: TestOptions = {}): Promise<ModuleServ
       },
     } as unknown as Partial<Client>,
   });
-
-  if (options.distributedCache) {
-    (base.locks as { distributed: boolean }).distributed = true;
-  }
 
   await base.config.set("guild-1", ConfigKey, {
     enabledChannelIds: ["parent-1"],
@@ -239,7 +234,6 @@ describe("cleanupTask", () => {
     const { promise: gate, resolve: openGate } = Promise.withResolvers<void>();
 
     const services = await createTestServices({
-      distributedCache: true,
       initialState: dueState,
       onFetchChannel: async () => {
         fetchCount += 1;

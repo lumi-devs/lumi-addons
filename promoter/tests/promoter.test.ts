@@ -69,13 +69,12 @@ function createInMemoryCache() {
   return { cache, getOrLoadCalls, deletedKeys };
 }
 
-function createMockLocks(distributed: boolean) {
+function createMockLocks() {
   const nxStore = new Map<string, { value: string; expiresAt: number }>();
   const held = new Set<string>();
   const setNxCalls: Array<{ key: string; ttlMs: number }> = [];
 
   const locks: ModuleLockService = {
-    distributed,
     async takeLock(key: string) {
       if (held.has(key)) return null;
       held.add(key);
@@ -177,10 +176,9 @@ function createMockServices(overrides?: {
   members?: GuildMember[];
   botHighestPosition?: number;
   hasManageRoles?: boolean;
-  distributed?: boolean;
 }) {
   const cache = createInMemoryCache();
-  const lockState = createMockLocks(overrides?.distributed ?? false);
+  const lockState = createMockLocks();
 
   const guildId = "100000000000000001";
   const roleId = "200000000000000002";
@@ -447,7 +445,6 @@ describe("promoter sweepGuild & sweepIfDue", () => {
   it("skips sweepIfDue when distributed sweep lock is already held", async () => {
     const { services, guildId, locks } = createMockServices({
       members: [],
-      distributed: true,
     });
     locks.held.add(`${ModuleName}:sweep-lock:${guildId}`);
     const listCalls = trackListCalls(services);

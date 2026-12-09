@@ -113,7 +113,7 @@ interface LedgerCall {
 }
 
 function makeServices(
-  options: { distributed?: boolean; ledger?: boolean } = {},
+  options: { ledger?: boolean } = {},
 ): {
   services: ModuleServices;
   calls: DataCalls;
@@ -138,9 +138,6 @@ function makeServices(
     moduleName: ModuleName,
     capabilities,
   });
-  if (options.distributed) {
-    (services.locks as { distributed: boolean }).distributed = true;
-  }
   return { services, calls: trackCalls(services), ledgerCalls };
 }
 
@@ -262,7 +259,7 @@ describe("economy-games: shop batching, equip, and buy lock", () => {
   });
 
   it("/gameshop buy acquires a per-user/item distributed lock", async () => {
-    const { services, calls } = makeServices({ distributed: true });
+    const { services, calls } = makeServices();
     await services.config.set("g1", ConfigKey, {
       shopItems: "Mystery Box | 100 | Open me | | yes | 5",
     });
@@ -326,7 +323,7 @@ describe("economy-games: data lifecycle", () => {
 
 describe("economy-games: cooldowns and stock", () => {
   it("claimCooldown uses a single setNx and single getString in distributed mode", async () => {
-    const { services, calls } = makeServices({ distributed: true });
+    const { services, calls } = makeServices();
 
     const first = await claimCooldown(services, "g1", "u1", "work", 60_000);
     const second = await claimCooldown(services, "g1", "u1", "work", 60_000);
