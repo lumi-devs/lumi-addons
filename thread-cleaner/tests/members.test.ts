@@ -3,6 +3,8 @@ import type { ModuleServices } from "@lumi/module-kit";
 import { Collection } from "discord.js";
 import { removeThreadMembers } from "../members.js";
 
+const immediate = async <T>(task: () => Promise<T>): Promise<T> => task();
+
 interface FakeMember {
   id: string;
   bot?: boolean;
@@ -71,7 +73,7 @@ describe("removeThreadMembers", () => {
       ],
     ]);
 
-    const sweep = await removeThreadMembers(fakeServices(), thread as never);
+    const sweep = await removeThreadMembers(fakeServices(), thread as never, immediate);
 
     expect(removals).toEqual(["human-a", "left-user"]);
     expect(sweep).toEqual({ removed: 2, kept: 2, failed: 0 });
@@ -87,7 +89,7 @@ describe("removeThreadMembers", () => {
       },
     );
 
-    const sweep = await removeThreadMembers(fakeServices(warnings), thread as never);
+    const sweep = await removeThreadMembers(fakeServices(warnings), thread as never, immediate);
 
     expect(removals).toEqual([]);
     expect(sweep).toEqual({ removed: 0, kept: 0, failed: 1 });
@@ -104,7 +106,7 @@ describe("removeThreadMembers", () => {
       [{ id: "u100", bot: false }],
     ]);
 
-    const sweep = await removeThreadMembers(fakeServices(), thread as never);
+    const sweep = await removeThreadMembers(fakeServices(), thread as never, immediate);
 
     expect(fetches[0]).toMatchObject({ withMember: true, limit: 100 });
     expect(fetches[1]).toMatchObject({ after: "u99", limit: 100 });

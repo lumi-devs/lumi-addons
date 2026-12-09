@@ -9,6 +9,7 @@ import {
   type ThreadChannel,
   type ThreadMember,
 } from "discord.js";
+import { paceRemoval } from "./rateLimit.js";
 
 const MemberPageLimit = 100;
 const GoneMemberCodes = [10003, 10007] as const;
@@ -18,6 +19,8 @@ export interface ThreadMemberSweep {
   readonly kept: number;
   readonly failed: number;
 }
+
+export type RemovalPace = <T>(task: () => Promise<T>) => Promise<T>;
 
 async function listMembers(
   thread: ThreadChannel,
@@ -41,6 +44,7 @@ async function listMembers(
 export async function removeThreadMembers(
   services: ModuleServices,
   thread: ThreadChannel,
+  pace: RemovalPace = paceRemoval,
 ): Promise<ThreadMemberSweep> {
   const members = await listMembers(thread);
   const selfId = services.client.user?.id;
@@ -54,7 +58,7 @@ export async function removeThreadMembers(
       continue;
     }
     try {
-      await thread.members.remove(member.id);
+      await pace(() => thread.members.remove(member.id));
       removed += 1;
     } catch (error) {
       if (isDiscordErrorCode(error, ...GoneMemberCodes)) continue;

@@ -22,7 +22,7 @@ import {
 const ScanLimit = 5_000;
 const BatchLimit = 100;
 const RetryDelayMs = 15 * 60_000;
-const CleanupLockTtlMs = 5 * 60_000;
+const CleanupLockTtlMs = 15 * 60_000;
 
 async function processThread(
   services: ModuleServices,

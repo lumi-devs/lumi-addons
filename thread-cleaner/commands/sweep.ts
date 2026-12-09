@@ -78,6 +78,7 @@ export function progressCard(state: ProgressState): CardReply {
     `**${state.totals.threads} / ${state.total}** threads · **${state.totals.removed}** members removed`,
   ];
   if (state.current) body.push(`-# ${state.current}`);
+  body.push("-# Discord paces thread-member changes at about one per second.");
   return makeInfoCard("🧹 Sweeping threads", body);
 }
 
