@@ -16,7 +16,6 @@ import {
   recordRoleMentions,
   utcDayKey,
 } from "../data.js";
-import { migrateLegacyBlocks } from "../migration.js";
 import { applyBlock, restoreBlock } from "../protection.js";
 
 interface MockOptions {
@@ -255,7 +254,6 @@ describe("getBlock", () => {
     const hit2 = await getBlock(services, "guild-1", "role-1");
     expect(hit1).not.toBeNull();
     expect(hit2).toEqual(hit1);
-    // 1 miss (also served applyBlock's getBlock from the negative cache) + 1 hit after invalidation
     expect(getCounts().dataGetCalls).toBe(2);
 
     const restored = await restoreBlock(
@@ -270,28 +268,5 @@ describe("getBlock", () => {
 
     expect(await getBlock(services, "guild-1", "role-1")).toBeNull();
     expect(getCounts().dataGetCalls).toBe(3);
-  });
-});
-
-describe("migrateLegacyBlocks", () => {
-  it("moves legacy role-slot records into the block store once", async () => {
-    const { services } = await createMockServices();
-    const { guild } = makeFakeGuild("role-1", false);
-    services.client.guilds.cache.set(guild.id, guild);
-
-    const block: BlockRecord = {
-      roleId: "role-1",
-      roleName: "Moderators",
-      expiresAt: Date.now() + 60_000,
-      previousMentionable: true,
-    };
-    await services.data.member(guild.id, "role-1").set("block", block);
-
-    expect(await migrateLegacyBlocks(services)).toBe(1);
-    expect(await getBlock(services, guild.id, "role-1")).toEqual(block);
-    expect(
-      await services.data.member(guild.id, "role-1").get("block"),
-    ).toBeNull();
-    expect(await migrateLegacyBlocks(services)).toBe(0);
   });
 });

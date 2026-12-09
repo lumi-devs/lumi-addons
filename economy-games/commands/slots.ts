@@ -1,16 +1,13 @@
-import { type CommandDefinition, requireGuildId } from "@lumi/module-kit";
-import { ephemeralCard, makeErrorCard } from "@lumi/ui";
-import { MessageFlags, SlashCommandBuilder } from "discord.js";
-import { getConfig, validateBet } from "../data.js";
-import { economyLedger } from "../economy.js";
+import type { CommandDefinition } from "@lumi/module-kit";
+import { SlashCommandBuilder } from "discord.js";
 import { resolveSlots, spinSlots } from "../games.js";
 import { slotsResultCard } from "../ui.js";
+import { playInstantGame } from "./instantGame.js";
 
 export const slotsCommand: CommandDefinition = {
   data: new SlashCommandBuilder()
     .setName("slots")
     .setDescription("Pull the slot machine")
-    .setDMPermission(false)
     .addIntegerOption((option) =>
       option
         .setName("bet")
@@ -20,50 +17,22 @@ export const slotsCommand: CommandDefinition = {
     ),
   guildOnly: true,
   async execute(interaction, services) {
-    const guildId = requireGuildId(interaction.guildId);
-    if (!guildId) {
-      await interaction.reply(
-        ephemeralCard(
-          makeErrorCard("Server Only", "Slots only works inside a server."),
-        ),
-      );
-      return;
-    }
-
-    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
-    const bet = interaction.options.getInteger("bet", true);
-    const config = await getConfig(services, guildId);
-    const invalid = validateBet(bet, config.slotsMin, config.slotsMax);
-    if (invalid) {
-      await interaction.editReply(ephemeralCard(makeErrorCard("Invalid Bet", invalid)));
-      return;
-    }
-
-    const wager = BigInt(bet);
-    const ledger = economyLedger(services);
-    const paid = await ledger.debit(guildId, interaction.user.id, wager, {
-      ledger: { type: "slots_bet", description: "Slots spin" },
+    await playInstantGame(interaction, services, {
+      gameLabel: "Slots",
+      betType: "slots_bet",
+      payoutType: "slots_payout",
+      insufficientAction: "spin",
+      bounds: (config) => [config.slotsMin, config.slotsMax],
+      async prepare() {
+        return {
+          description: "Slots spin",
+          play(wager) {
+            const reels = spinSlots();
+            const payout = resolveSlots(wager, reels);
+            return { payout, card: slotsResultCard(wager, reels, payout) };
+          },
+        };
+      },
     });
-    if (!paid) {
-      await interaction.editReply(
-        ephemeralCard(
-          makeErrorCard(
-            "Insufficient Funds",
-            `You need ${bet} coins to spin.`,
-          ),
-        ),
-      );
-      return;
-    }
-
-    const reels = spinSlots();
-    const payout = resolveSlots(wager, reels);
-    if (payout > 0n) {
-      await ledger.credit(guildId, interaction.user.id, payout, {
-        ledger: { type: "slots_payout", description: "Slots win" },
-      });
-    }
-
-    await interaction.editReply(slotsResultCard(wager, reels, payout));
   },
 };

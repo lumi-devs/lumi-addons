@@ -463,7 +463,6 @@ describe("activity-roles runtime", () => {
       },
     ]);
 
-    // Allow p1 to finish; p2 and p3 should coalesce into a single run with p3's activities
     releaseFirstAdd();
     const [r1, r2, r3] = await Promise.all([p1, p2, p3]);
 
@@ -517,5 +516,87 @@ describe("activity-roles sweep", () => {
     expect(result).toEqual({ checked: 0, changed: 0 });
     expect(locksTaken).toEqual(["activity-roles:sweep:guild-1"]);
     expect(locksReleased).toEqual(["activity-roles:sweep:guild-1"]);
+  });
+});
+
+describe("activity-roles listeners and ui", () => {
+  it("escapes backticks in formatRule", async () => {
+    const { formatRule } = await import("../ui.js");
+    expect(
+      formatRule({ type: "Playing", match: "foo`bar", roleId: "role-1" }),
+    ).toBe("**Playing** `foo\\`bar` → <@&role-1>");
+  });
+
+  it("memberRemoveListener clears granted under key lock", async () => {
+    const { memberRemoveListener } = await import(
+      "../listeners/member-remove.js"
+    );
+    const { services, locksTaken, locksReleased } = createMockServices({
+      distributed: true,
+    });
+    await setGranted(services, "guild-1", "user-1", ["role-1"]);
+    const guild = createMockGuild(["role-1"]);
+    const member = {
+      id: "user-1",
+      guild,
+      user: { bot: false },
+    } as unknown as GuildMember;
+
+    await (
+      memberRemoveListener.handler as (
+        member: GuildMember,
+        services: ModuleServices,
+      ) => Promise<void>
+    )(member, services);
+
+    expect(await getGranted(services, "guild-1", "user-1")).toEqual([]);
+    expect(locksTaken).toEqual(["activity-roles:reconcile:guild-1:user-1"]);
+    expect(locksReleased).toEqual(["activity-roles:reconcile:guild-1:user-1"]);
+  });
+
+  it("memberUpdateListener ignores nickname-only changes", async () => {
+    const { memberUpdateListener } = await import(
+      "../listeners/member-update.js"
+    );
+    const { services } = createMockServices();
+    await upsertRule(services, "guild-1", {
+      type: "Playing",
+      match: "Minecraft",
+      roleId: "role-1",
+    });
+    const guild = createMockGuild(["role-1"]);
+    const oldMember = {
+      partial: false,
+      nickname: "old",
+      roles: { cache: new Map([["role-2", {}]]) },
+    } as unknown as GuildMember;
+    const newMember = {
+      id: "user-1",
+      partial: false,
+      nickname: "new",
+      guild,
+      user: { bot: false },
+      roles: { cache: new Map([["role-2", {}]]) },
+      presence: {
+        status: "online",
+        activities: [
+          {
+            name: "Minecraft",
+            type: ActivityType.Playing,
+            state: null,
+            details: null,
+          },
+        ],
+      },
+    } as unknown as GuildMember;
+
+    await (
+      memberUpdateListener.handler as (
+        oldMember: GuildMember,
+        newMember: GuildMember,
+        services: ModuleServices,
+      ) => Promise<void>
+    )(oldMember, newMember, services);
+    expect(await getGranted(services, "guild-1", "user-1")).toEqual([]);
   });
 });

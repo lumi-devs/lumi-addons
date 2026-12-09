@@ -34,9 +34,7 @@ export async function runCrimeAttempt(
 ): Promise<void> {
   const tier = findCrimeTier(tierId);
   if (!tier) {
-    await interaction.editReply(
-      ephemeralCard(makeErrorCard("Crime", "Unknown crime tier.")),
-    );
+    await interaction.editReply(makeErrorCard("Crime", "Unknown crime tier."));
     return;
   }
 
@@ -45,11 +43,9 @@ export async function runCrimeAttempt(
   const jail = await getActiveJail(services, guildId, userId);
   if (jail) {
     await interaction.editReply(
-      ephemeralCard(
-        makeErrorCard(
-          "Jailed",
-          `You are serving time for ${jail.reason}. Released ${formatTimestamp(new Date(jail.expiresAt), "R")}.`,
-        ),
+      makeErrorCard(
+        "Jailed",
+        `You are serving time for ${jail.reason}. Released ${formatTimestamp(new Date(jail.expiresAt), "R")}.`,
       ),
     );
     return;
@@ -65,11 +61,9 @@ export async function runCrimeAttempt(
   );
   if (!cooldown.ok) {
     await interaction.editReply(
-      ephemeralCard(
-        makeErrorCard(
-          "Lay Low",
-          `The heat is still on. Try again ${formatTimestamp(new Date(cooldown.expiresAt), "R")}.`,
-        ),
+      makeErrorCard(
+        "Lay Low",
+        `The heat is still on. Try again ${formatTimestamp(new Date(cooldown.expiresAt), "R")}.`,
       ),
     );
     return;
@@ -105,7 +99,6 @@ export const crimeCommand: CommandDefinition = {
   data: new SlashCommandBuilder()
     .setName("crime")
     .setDescription("Commit a crime for a payout or jail time")
-    .setDMPermission(false)
     .addStringOption((option) =>
       option
         .setName("tier")
@@ -140,11 +133,9 @@ export const crimeCommand: CommandDefinition = {
       );
       if (jail) {
         await interaction.editReply(
-          ephemeralCard(
-            makeErrorCard(
-              "Jailed",
-              `You are serving time for ${jail.reason}. Released ${formatTimestamp(new Date(jail.expiresAt), "R")}.`,
-            ),
+          makeErrorCard(
+            "Jailed",
+            `You are serving time for ${jail.reason}. Released ${formatTimestamp(new Date(jail.expiresAt), "R")}.`,
           ),
         );
         return;

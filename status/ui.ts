@@ -6,6 +6,7 @@ import {
   makeInfoCard,
   row,
 } from "@lumi/ui";
+import { escapeMarkdown } from "discord.js";
 import {
   MaxEntries,
   ModuleName,
@@ -70,7 +71,7 @@ export function listCard(view: ListView): CardReply {
       lines.push(
         `**#${entry.id}** · ${entry.type} · ${entry.presence}${marker}`,
       );
-      lines.push(entry.text);
+      lines.push(escapeMarkdown(entry.text));
     }
   }
 

@@ -1,5 +1,6 @@
 import {
   type CommandDefinition,
+  isDiscordErrorCode,
   type ModuleServices,
   requireGuild,
 } from "@lumi/module-kit";
@@ -14,6 +15,7 @@ import {
   type ChatInputCommandInteraction,
   type Guild,
   type GuildMember,
+  RESTJSONErrorCodes,
   SlashCommandBuilder,
 } from "discord.js";
 import {
@@ -205,6 +207,23 @@ async function checkMember(
       withPresences: true,
     });
   } catch (error) {
+    if (
+      isDiscordErrorCode(
+        error,
+        RESTJSONErrorCodes.UnknownMember,
+        RESTJSONErrorCodes.UnknownUser,
+      )
+    ) {
+      await interaction.editReply(
+        ephemeralCard(
+          makeErrorCard(
+            "Member Not Found",
+            "That user is not a member of this server.",
+          ),
+        ),
+      );
+      return;
+    }
     services.observability.logger.warn("activity role check failed", {
       guildId: guild.id,
       userId: target.id,

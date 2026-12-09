@@ -37,19 +37,36 @@ async function exists(target: string): Promise<boolean> {
   }
 }
 
-function validateManifest(dir: string, raw: string): string[] {
+function validateManifest(
+  dir: string,
+  raw: string,
+): { errors: string[]; entry: string } {
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw);
   } catch (error) {
-    return [`manifest.json is not valid JSON: ${(error as Error).message}`];
+    return {
+      errors: [`manifest.json is not valid JSON: ${(error as Error).message}`],
+      entry: "index.ts",
+    };
   }
 
+  const rawEntry =
+    parsed && typeof parsed === "object"
+      ? (parsed as { entry?: unknown }).entry
+      : undefined;
+  const entry =
+    typeof rawEntry === "string" && rawEntry.length > 0 ? rawEntry : "index.ts";
+
   const result = parseManifestSafe(parsed);
-  if (!result.ok) return result.errors;
-  return result.manifest.name === dir
-    ? []
-    : [`manifest.name "${result.manifest.name}" must match directory "${dir}"`];
+  if (!result.ok) return { errors: result.errors, entry };
+  return {
+    errors:
+      result.manifest.name === dir
+        ? []
+        : [`manifest.name "${result.manifest.name}" must match directory "${dir}"`],
+    entry,
+  };
 }
 
 function parseManifestSafe(
@@ -123,18 +140,9 @@ async function validateAddon(name: string): Promise<string[]> {
     return ["missing manifest.json"];
   }
 
-  const manifestErrors = validateManifest(name, await fs.readFile(manifestPath, "utf8"));
+  const manifestRaw = await fs.readFile(manifestPath, "utf8");
+  const { errors: manifestErrors, entry } = validateManifest(name, manifestRaw);
   errors.push(...manifestErrors);
-
-  let entry = "index.ts";
-  try {
-    const manifest = JSON.parse(await fs.readFile(manifestPath, "utf8")) as {
-      entry?: unknown;
-    };
-    if (typeof manifest.entry === "string" && manifest.entry.length > 0) {
-      entry = manifest.entry;
-    }
-  } catch {}
 
   const entryPath = path.join(dir, entry);
   if (!(await exists(entryPath))) {

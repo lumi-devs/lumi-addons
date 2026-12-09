@@ -1,4 +1,5 @@
-import type { ModuleServices } from "@lumi/module-kit";
+import { type ModuleServices, mapWithConcurrency } from "@lumi/module-kit";
+import { z } from "zod";
 import { type ControllerCandidate, pickController } from "./logic.js";
 
 export const ModuleName = "status";
@@ -59,6 +60,29 @@ export interface RotationState {
   lastEntryId: number | null;
 }
 
+const StatusEntrySchema = z.object({
+  id: z.number().int().positive(),
+  text: z.string(),
+  type: z.enum(ActivityKinds),
+  presence: z.enum(PresenceStates),
+});
+
+const EntriesSchema = z.array(StatusEntrySchema);
+
+const RotationStateSchema = z.object({
+  enabled: z.boolean().default(false),
+  intervalSeconds: z
+    .number()
+    .int()
+    .min(MinIntervalSeconds)
+    .max(MaxIntervalSeconds)
+    .default(DefaultIntervalSeconds),
+  cursor: z.number().int().min(0).default(0),
+  activatedAt: z.number().default(0),
+  nextAt: z.number().default(0),
+  lastEntryId: z.number().int().nullable().default(null),
+});
+
 export function defaultState(): RotationState {
   return {
     enabled: false,
@@ -78,8 +102,11 @@ export async function getEntries(
   services: ModuleServices,
   guildId: string,
 ): Promise<StatusEntry[]> {
-  const load = async (): Promise<StatusEntry[]> =>
-    (await services.data.guild(guildId).get<StatusEntry[]>(EntriesKey)) ?? [];
+  const load = async (): Promise<StatusEntry[]> => {
+    const raw = await services.data.guild(guildId).get<unknown>(EntriesKey);
+    const parsed = EntriesSchema.safeParse(raw);
+    return parsed.success ? parsed.data : [];
+  };
 
   if (!services.cache) return load();
   return (
@@ -104,9 +131,11 @@ export async function getState(
   services: ModuleServices,
   guildId: string,
 ): Promise<RotationState> {
-  const load = async (): Promise<RotationState> =>
-    (await services.data.guild(guildId).get<RotationState>(StateKey)) ??
-    defaultState();
+  const load = async (): Promise<RotationState> => {
+    const raw = await services.data.guild(guildId).get<unknown>(StateKey);
+    const parsed = RotationStateSchema.safeParse(raw ?? {});
+    return parsed.success ? parsed.data : defaultState();
+  };
 
   if (!services.cache) return load();
   return (
@@ -131,14 +160,22 @@ export async function getActiveController(
   services: ModuleServices,
 ): Promise<ControllerCandidate | null> {
   const load = async (): Promise<CachedController> => {
-    const rows: Array<{ guildId: string; value: RotationState }> = [];
-    for (const guildId of services.client.guilds.cache.keys()) {
-      if (!services.modules.isEnabled(guildId, ModuleName)) continue;
-      const state = await services.data
-        .guild(guildId)
-        .get<RotationState>(StateKey);
-      if (state) rows.push({ guildId, value: state });
-    }
+    const enabledGuildIds = [...services.client.guilds.cache.keys()].filter(
+      (guildId) => services.modules.isEnabled(guildId, ModuleName),
+    );
+    const loaded = await mapWithConcurrency(
+      enabledGuildIds,
+      5,
+      async (guildId) => {
+        const raw = await services.data.guild(guildId).get<unknown>(StateKey);
+        if (raw === null || raw === undefined) return null;
+        const parsed = RotationStateSchema.safeParse(raw);
+        return parsed.success ? { guildId, value: parsed.data } : null;
+      },
+    );
+    const rows = loaded.filter(
+      (row): row is { guildId: string; value: RotationState } => row !== null,
+    );
     return { controller: pickController(rows) };
   };
 

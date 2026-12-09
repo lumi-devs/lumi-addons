@@ -294,8 +294,6 @@ export function decideOutcome(
 }
 
 export function naturalPayout(bet: bigint, multiplier: number): bigint {
-  // Use bigint arithmetic to avoid precision loss for large bets
-  // multiplier is typically 1.5 (3:2), so we multiply by numerator/denominator
   const numerator = Math.round(multiplier * 100);
   const denominator = 100;
   const total = (bet * BigInt(numerator)) / BigInt(denominator);
@@ -759,18 +757,27 @@ export async function listSold(
   services: ModuleServices,
   guildId: string,
 ): Promise<Map<string, number>> {
-  const page = await services.data
-    .guild(guildId)
-    .list<unknown>({ prefix: StockPrefix });
+  const scope = services.data.guild(guildId);
   const sold = new Map<string, number>();
-  for (const entry of page.rows) {
-    const value = entry.value;
-    sold.set(
-      entry.key.slice(StockPrefix.length),
-      typeof value === "number" && Number.isFinite(value)
-        ? Math.max(0, Math.trunc(value))
-        : 0,
-    );
+  let after: string | undefined;
+  for (;;) {
+    const page = await scope.list<unknown>({
+      prefix: StockPrefix,
+      limit: 500,
+      ...(after === undefined ? {} : { after }),
+    });
+    for (const entry of page.rows) {
+      const value = entry.value;
+      sold.set(
+        entry.key.slice(StockPrefix.length),
+        typeof value === "number" && Number.isFinite(value)
+          ? Math.max(0, Math.trunc(value))
+          : 0,
+      );
+    }
+    const last = page.rows.at(-1);
+    if (!page.hasMore || last === undefined) break;
+    after = last.id;
   }
   return sold;
 }
@@ -859,19 +866,28 @@ export async function listInventory(
   guildId: string,
   userId: string,
 ): Promise<InventoryEntry[]> {
-  const page = await services.data
-    .member(guildId, userId)
-    .list<unknown>({ prefix: InventoryPrefix });
+  const scope = services.data.member(guildId, userId);
   const inventory: InventoryEntry[] = [];
-  for (const entry of page.rows) {
-    const value = entry.value;
-    if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) {
-      continue;
-    }
-    inventory.push({
-      key: entry.key.slice(InventoryPrefix.length),
-      count: Math.floor(value),
+  let after: string | undefined;
+  for (;;) {
+    const page = await scope.list<unknown>({
+      prefix: InventoryPrefix,
+      limit: 500,
+      ...(after === undefined ? {} : { after }),
     });
+    for (const entry of page.rows) {
+      const value = entry.value;
+      if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) {
+        continue;
+      }
+      inventory.push({
+        key: entry.key.slice(InventoryPrefix.length),
+        count: Math.floor(value),
+      });
+    }
+    const last = page.rows.at(-1);
+    if (!page.hasMore || last === undefined) break;
+    after = last.id;
   }
   inventory.sort((left, right) => left.key.localeCompare(right.key));
   return inventory;
@@ -888,7 +904,7 @@ export type RoleGrantResult =
   | { granted: true }
   | { granted: false; reason: RoleGrantFailure };
 
-async function resolveManageableRole(
+async function resolveMemberAndRole(
   guild: Guild,
   userId: string,
   roleId: string,
@@ -915,7 +931,7 @@ export async function grantRole(
   userId: string,
   roleId: string,
 ): Promise<RoleGrantResult> {
-  const resolved = await resolveManageableRole(guild, userId, roleId);
+  const resolved = await resolveMemberAndRole(guild, userId, roleId);
   if (!resolved.ok) return { granted: false, reason: resolved.reason };
   try {
     await resolved.member.roles.add(resolved.role, "Economy Games shop");
@@ -934,7 +950,7 @@ export async function toggleRole(
   userId: string,
   roleId: string,
 ): Promise<RoleToggleResult> {
-  const resolved = await resolveManageableRole(guild, userId, roleId);
+  const resolved = await resolveMemberAndRole(guild, userId, roleId);
   if (!resolved.ok) return { toggled: false, reason: resolved.reason };
   try {
     if (resolved.member.roles.cache.has(roleId)) {

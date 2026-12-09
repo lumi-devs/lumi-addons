@@ -78,10 +78,22 @@ export async function sweepGuild(
         }
       });
 
-      for (const userId of granted) {
-        if (members.has(userId)) continue;
-        await clearGranted(services, guild.id, userId).catch(() => 0);
-      }
+      const staleUserIds = [...granted].filter(
+        (userId) => !members.has(userId),
+      );
+      await mapWithConcurrency(staleUserIds, 5, async (userId) => {
+        await clearGranted(services, guild.id, userId).catch((error) => {
+          services.observability.logger.warn(
+            "activity role sweep clear failed",
+            {
+              guildId: guild.id,
+              userId,
+              error: error instanceof Error ? error.message : String(error),
+            },
+          );
+          return 0;
+        });
+      });
 
       return { checked, changed };
     },

@@ -1,6 +1,7 @@
 import {
   canManageRole,
   type ModuleServices,
+  mapWithConcurrency,
   resolveGuild,
   resolveManageableRole,
   resolveMember,
@@ -70,11 +71,13 @@ export async function cleanupRoleRecordUnlocked(
   guildId: string,
   record: RoleRecord,
 ): Promise<void> {
-  await deleteRoleRecord(services, guildId, record);
-  await removeOwnedRole(services, guildId, record.ownerId, record.roleId);
-  for (const shareId of record.shares) {
-    await removeSharedRole(services, guildId, shareId, record.roleId);
-  }
+  await Promise.all([
+    deleteRoleRecord(services, guildId, record),
+    removeOwnedRole(services, guildId, record.ownerId, record.roleId),
+    mapWithConcurrency(record.shares, 5, (shareId) =>
+      removeSharedRole(services, guildId, shareId, record.roleId),
+    ),
+  ]);
 }
 
 export async function cleanupRoleRecord(
@@ -516,14 +519,14 @@ async function stripRoleFromHolders(
   for (const member of members.values()) {
     if (member.roles.cache.has(roleId)) memberIds.add(member.id);
   }
-  for (const memberId of memberIds) {
+  await mapWithConcurrency([...memberIds], 5, async (memberId) => {
     const member = await resolveMember(guild, memberId);
     if (member?.roles.cache.has(roleId)) {
       await member.roles
         .remove(roleId, "Booster role cleanup")
         .catch(() => undefined);
     }
-  }
+  });
 }
 
 async function logRoleRemoval(
@@ -569,10 +572,7 @@ export async function deleteBoosterRoleUnlocked(
       if (!deleted) await stripRoleFromHolders(guild, roleCheck.role.id, record);
       shouldCleanup = deleted;
     } else if (roleCheck.role) {
-      roleName = roleCheck.role.name;
-      if (roleCheck.role.id === guild.id || roleCheck.role.managed) return false;
-      await stripRoleFromHolders(guild, roleCheck.role.id, record);
-      shouldCleanup = false;
+      return false;
     } else {
       deleted = true;
       shouldCleanup = true;
@@ -647,4 +647,76 @@ export async function purgeUserRoles(
   }
 
   return { roles, shares };
+}
+
+export async function reconcileBoosterRoleUnlocked(
+  services: ModuleServices,
+  guild: Guild,
+  roleId: string,
+  config: Config,
+  owner: GuildMember | null,
+  lapseReason: string,
+  fallbackRecord?: RoleRecord,
+): Promise<void> {
+  const fresh = await getRoleById(services, guild.id, roleId);
+  if (!fresh) {
+    if (fallbackRecord) {
+      await cleanupRoleRecordUnlocked(services, guild.id, fallbackRecord);
+    }
+    return;
+  }
+
+  const role = await fetchRole(guild, fresh.roleId);
+  if (!role) {
+    await cleanupRoleRecordUnlocked(services, guild.id, fresh);
+    return;
+  }
+
+  if (owner && isEligible(owner, config)) {
+    if (fresh.graceUntil !== null) {
+      fresh.graceUntil = null;
+      await setRoleRecord(services, guild.id, fresh);
+    }
+    if (!owner.roles.cache.has(role.id)) {
+      await owner.roles
+        .add(role, "Re-granting booster role")
+        .catch(() => undefined);
+    }
+    await mapWithConcurrency(fresh.shares, 5, async (shareId) => {
+      const friend = await resolveMember(guild, shareId);
+      if (friend && !friend.roles.cache.has(role.id)) {
+        await friend.roles
+          .add(role, "Re-granting shared booster role")
+          .catch(() => undefined);
+      }
+    });
+    return;
+  }
+
+  if (fresh.graceUntil !== null) {
+    if (fresh.graceUntil <= Date.now()) {
+      await deleteBoosterRoleUnlocked(
+        services,
+        guild.id,
+        fresh,
+        config,
+        "grace period expired",
+      );
+    }
+    return;
+  }
+
+  if (config.graceHours <= 0) {
+    await deleteBoosterRoleUnlocked(
+      services,
+      guild.id,
+      fresh,
+      config,
+      lapseReason,
+    );
+    return;
+  }
+
+  fresh.graceUntil = Date.now() + config.graceHours * 3_600_000;
+  await setRoleRecord(services, guild.id, fresh);
 }

@@ -1,5 +1,6 @@
 import {
   type CommandDefinition,
+  isDiscordErrorCode,
   mapWithConcurrency,
   requireGuild,
   safeFetchImage,
@@ -160,14 +161,16 @@ export async function downloadImage(
 }
 
 function describeEmojiError(error: unknown): string {
+  if (isDiscordErrorCode(error, 30008)) {
+    return "This server has reached its custom emoji limit.";
+  }
+  if (isDiscordErrorCode(error, 50013)) {
+    return "I lack the Manage Emojis and Stickers permission here.";
+  }
+  if (isDiscordErrorCode(error, 50035)) {
+    return "Discord rejected the image. It may be too large, corrupt, unsupported, or animated emojis may not be available at this server's boost tier.";
+  }
   if (error instanceof DiscordAPIError) {
-    if (error.code === 30008) return "This server has reached its custom emoji limit.";
-    if (error.code === 50013) {
-      return "I lack the Manage Emojis and Stickers permission here.";
-    }
-    if (error.code === 50035) {
-      return "Discord rejected the image. It may be too large, corrupt, unsupported, or animated emojis may not be available at this server's boost tier.";
-    }
     return error.message || "Discord rejected the emoji.";
   }
   if (error instanceof Error) return error.message || "Unknown error.";
@@ -309,6 +312,8 @@ export const stealCommand: CommandDefinition = {
         .setRequired(false),
     ),
   guildOnly: true,
+  userPermissions: [PermissionFlagsBits.ManageEmojisAndStickers],
+  botPermissions: [PermissionFlagsBits.ManageEmojisAndStickers],
   async execute(interaction, services) {
     const guild = requireGuild(
       interaction,

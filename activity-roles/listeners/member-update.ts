@@ -46,7 +46,6 @@ function memberStateChanged(
   member: GuildMember,
 ): boolean {
   if (oldMember.partial || member.partial) return true;
-  if (oldMember.nickname !== member.nickname) return true;
   if (oldMember.roles.cache.size !== member.roles.cache.size) return true;
   for (const roleId of member.roles.cache.keys()) {
     if (!oldMember.roles.cache.has(roleId)) return true;

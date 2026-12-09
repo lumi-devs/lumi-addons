@@ -23,20 +23,19 @@ describe("validateRoleName", () => {
     });
 
     it("normalizes unicode (NFC) for characters that compose", () => {
-      // e + combining acute composes to é
-      const result = validateRoleName("Cafe\u0301", 32); // e + combining acute
+      const result = validateRoleName("Cafe\u0301", 32);
       expect(result.ok).toBe(true);
       if (result.ok) expect(result.value).toBe("Café");
     });
 
     it("replaces control characters with space", () => {
-      const result = validateRoleName("My\u0000Role", 32); // null char
+      const result = validateRoleName("My\u0000Role", 32);
       expect(result.ok).toBe(true);
       if (result.ok) expect(result.value).toBe("My Role");
     });
 
     it("replaces format characters with space", () => {
-      const result = validateRoleName("My\u200bRole", 32); // zero-width space
+      const result = validateRoleName("My\u200bRole", 32);
       expect(result.ok).toBe(true);
       if (result.ok) expect(result.value).toBe("My Role");
     });
@@ -266,7 +265,6 @@ describe("colorToHex", () => {
   });
 
   it("masks to 24 bits", () => {
-    // values > 0xffffff should be masked
     expect(colorToHex(0x1ff0000)).toBe("#FF0000");
   });
 });
@@ -345,75 +343,12 @@ describe("parseInteractionId", () => {
   });
 });
 
-describe("share quota bounds (maxShares config)", () => {
-  const defaultMaxShares = 3;
-  const maxPossibleShares = 25; // from Zod schema max
-
-  it("accepts maxShares = 0 (no sharing)", () => {
-    // Config schema allows 0
-    expect(defaultMaxShares).toBeGreaterThanOrEqual(0);
-  });
-
-  it("accepts maxShares = 25 (max allowed)", () => {
-    // Config schema max is 25
-    expect(maxPossibleShares).toBe(25);
-  });
-
-  it("rejects maxShares > 25 at config level", () => {
-    // This is validated by Zod schema, not runtime code
-    // But we document the boundary
-    expect(maxPossibleShares).toBeLessThanOrEqual(25);
-  });
-
-  it("share quota check uses >= comparison", () => {
-    // In roles.ts:430: if (record.shares.length >= config.maxShares)
-    // This means at exactly maxShares, sharing is blocked
-    const shares = ["a", "b", "c"]; // 3 shares
-    const maxShares = 3;
-    expect(shares.length >= maxShares).toBe(true); // blocked
-  });
-
-  it("allows sharing when under quota", () => {
-    const shares = ["a", "b"]; // 2 shares
-    const maxShares = 3;
-    expect(shares.length >= maxShares).toBe(false); // allowed
-  });
-});
-
-describe("RoleRecord share array deduplication", () => {
-  it("Set deduplication prevents duplicate shares", () => {
-    const existing = ["user1", "user2", "user1"]; // duplicate
-    const deduplicated = [...new Set(existing)];
-    expect(deduplicated).toEqual(["user1", "user2"]);
-  });
-
-  it("shareRoleWithMember uses Set for deduplication", () => {
-    // From roles.ts:459: record.shares = [...new Set([...record.shares, targetId])];
-    const recordShares = ["user1", "user2"];
-    const targetId = "user2"; // already shared
-    const result = [...new Set([...recordShares, targetId])];
-    expect(result).toEqual(["user1", "user2"]);
-    expect(result.length).toBe(2);
-  });
-});
-
-describe("role position safety", () => {
-  it("anchor position used for role positioning", () => {
-    // From roles.ts:309: Math.max(1, anchor.position)
-    // Ensures role is at least position 1 (above @everyone)
-    const anchorPositions = [0, 1, 5, 10];
-    const expected = [1, 1, 5, 10];
-    anchorPositions.forEach((pos, i) => {
-      const exp = expected[i]!;
-      expect(Math.max(1, pos)).toBe(exp);
-    });
-  });
-
-  it("botRoleGuard prevents managing roles >= bot's highest role", () => {
-    // This is tested in integration, but the logic is:
-    // botRoleGuard returns error if target.position >= botMember.roles.highest.position
-    // or if target.managed && target.position >= botMember.roles.highest.position
-    // We document the expected behavior
-    expect(true).toBe(true); // placeholder for logic documentation
+describe("ConfigSchema maxShares bounds", () => {
+  it("accepts maxShares from 0 to 25 and rejects > 25", async () => {
+    const { ConfigSchema } = await import("../config.js");
+    expect(ConfigSchema.safeParse({ maxShares: 0 }).success).toBe(true);
+    expect(ConfigSchema.safeParse({ maxShares: 25 }).success).toBe(true);
+    expect(ConfigSchema.safeParse({ maxShares: 26 }).success).toBe(false);
+    expect(ConfigSchema.safeParse({ maxShares: -1 }).success).toBe(false);
   });
 });

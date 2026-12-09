@@ -1,5 +1,7 @@
+import { hasPermit } from "@lumi/addon-kit";
 import {
   type ModuleServices,
+  mapWithConcurrency,
   requireGuildId,
   resolveGuild,
   resolveMember,
@@ -22,8 +24,8 @@ import type {
   UserSelectMenuInteraction,
 } from "discord.js";
 import { MessageFlags } from "discord.js";
-import { type Config, getConfig, ModuleName } from "./config.js";
-import { getBlacklistRecord, listBlacklist } from "./data.js";
+import { type Config, getConfig, ModuleName, PermitNode } from "./config.js";
+import { getBlacklistRecord, listBlacklist, listRoleRecords } from "./data.js";
 import { Ids, parseInteractionId } from "./ids.js";
 import {
   createBoosterRole,
@@ -40,6 +42,7 @@ import {
   shareRoleWithMember,
 } from "./roles.js";
 import {
+  buildAdminListPageCard,
   buildBlacklistPageCard,
   buildColorModal,
   buildCreatePanel,
@@ -271,15 +274,18 @@ async function handleManageShares(
   if (!context) return;
   const { owned, guild } = context;
 
-  const options: ShareOption[] = [];
-  for (const memberId of owned.record.shares.slice(0, 25)) {
-    const member = await resolveMember(guild, memberId);
-    options.push({
-      label: member?.user.username ?? memberId,
-      value: memberId,
-      description: member ? `User ID ${memberId}` : "Member is no longer here",
-    });
-  }
+  const options = await mapWithConcurrency(
+    owned.record.shares.slice(0, 25),
+    5,
+    async (memberId): Promise<ShareOption> => {
+      const member = await resolveMember(guild, memberId);
+      return {
+        label: member?.user.username ?? memberId,
+        value: memberId,
+        description: member ? `User ID ${memberId}` : "Member is no longer here",
+      };
+    },
+  );
 
   await interaction.editReply(
     ephemeralCard(
@@ -430,18 +436,38 @@ export async function handleBoosterRoleInteraction(
   }
 
   try {
-    if (parsed.action === "admin-blacklist-page") {
+    if (
+      parsed.action === "admin-blacklist-page" ||
+      parsed.action === "admin-list-page"
+    ) {
       if (!interaction.isButton()) return;
+      if (!(await hasPermit(services, interaction, PermitNode))) {
+        await interaction.reply(
+          ephemeralCard(
+            makeErrorCard(
+              "Admin Only",
+              "You need the `roles.boosterroles` permit to administer custom roles.",
+            ),
+          ),
+        );
+        return;
+      }
       await deferComponent(interaction);
-      const records = await listBlacklist(services, guildId);
       const page = Number.parseInt(parsed.rest[1] ?? "0", 10);
+      const safePage = Number.isFinite(page) ? page : 0;
+      if (parsed.action === "admin-list-page") {
+        const roles = await listRoleRecords(services, guildId);
+        await interaction.editReply(
+          ephemeralCard(
+            buildAdminListPageCard(roles, safePage, interaction.user.id),
+          ),
+        );
+        return;
+      }
+      const records = await listBlacklist(services, guildId);
       await interaction.editReply(
         ephemeralCard(
-          buildBlacklistPageCard(
-            records,
-            Number.isFinite(page) ? page : 0,
-            interaction.user.id,
-          ),
+          buildBlacklistPageCard(records, safePage, interaction.user.id),
         ),
       );
       return;

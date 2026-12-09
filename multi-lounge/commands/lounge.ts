@@ -68,6 +68,8 @@ export const loungeCommand: CommandDefinition = {
       readStats(services, guildId),
     ]);
 
-    await interaction.editReply(statsCard(config, occupancy, stats));
+    await interaction.editReply(
+      statsCard(config, occupancy, stats, interaction.user?.id ?? "0"),
+    );
   },
 };

@@ -14,6 +14,7 @@ import { ModuleName } from "./config.js";
 
 const SaltKey = "salt";
 const CounterKey = "counter";
+const LatestKey = "latest";
 const MetaKey = "meta";
 const ReplyIndexPrefix = "r:";
 const KidsPrefix = "kids:";
@@ -341,9 +342,11 @@ export async function saveConfession(
   meta: ConfessionMeta,
   index: ConfessionIndex,
 ): Promise<void> {
+  const scope = guildData(services, guildId);
   await Promise.all([
     messageData(services, guildId, index.messageId).set(MetaKey, meta),
-    guildData(services, guildId).set(`${IndexPrefix}${meta.number}`, index),
+    scope.set(`${IndexPrefix}${meta.number}`, index),
+    scope.set(LatestKey, meta.number),
   ]);
 }
 
@@ -372,6 +375,48 @@ async function readCounter(
 ): Promise<number> {
   const value = await guildData(services, guildId).get<number>(CounterKey);
   return typeof value === "number" && Number.isFinite(value) ? value : 0;
+}
+
+export async function getLatestConfession(
+  services: ModuleServices,
+  guildId: string,
+  beforeNumber?: number,
+): Promise<ConfessionListItem | null> {
+  const scope = guildData(services, guildId);
+  const latest = await scope.get<number>(LatestKey);
+  if (
+    typeof latest === "number" &&
+    latest > 0 &&
+    (beforeNumber === undefined || latest < beforeNumber)
+  ) {
+    const index = await scope.get<ConfessionIndex>(`${IndexPrefix}${latest}`);
+    if (index) return { number: latest, index };
+  }
+
+  const counter = await readCounter(services, guildId);
+  const top =
+    beforeNumber !== undefined ? Math.min(counter, beforeNumber - 1) : counter;
+  const minNumber = Math.max(1, top - RecentConfessionsLimit + 1);
+  for (let high = top; high >= minNumber; high -= CounterBatchSize) {
+    const low = Math.max(minNumber, high - CounterBatchSize + 1);
+    const numbers: number[] = [];
+    for (let number = high; number >= low; number -= 1) {
+      numbers.push(number);
+    }
+    const keys = numbers.map((number) => `${IndexPrefix}${number}`);
+    const values = await scope.getMany<ConfessionIndex>(keys);
+    for (let i = 0; i < numbers.length; i += 1) {
+      const index = values.get(keys[i]!);
+      if (index) {
+        const number = numbers[i]!;
+        if (beforeNumber === undefined) {
+          await scope.set(LatestKey, number);
+        }
+        return { number, index };
+      }
+    }
+  }
+  return null;
 }
 
 export async function listRecentConfessions(
@@ -412,13 +457,18 @@ export async function deleteConfessionRecords(
 ): Promise<void> {
   const scope = guildData(services, guildId);
   await messageData(services, guildId, messageId).clear();
-  await scope.delete(`${IndexPrefix}${number}`);
-  await scope.delete(`${ReportedPrefix}${number}`);
   await Promise.all([
+    scope.delete(`${IndexPrefix}${number}`),
+    scope.delete(`${ReportedPrefix}${number}`),
+    scope.delete(`${KidsPrefix}${number}`),
     deletePrefixed(scope, `${ReplyIndexPrefix}${number}.`),
     deletePrefixed(scope, `${KidsPrefix}${number}.`),
+    deletePrefixed(scope, `${ReportedPrefix}reply:${number}.`),
   ]);
-  await scope.delete(`${KidsPrefix}${number}`);
+  const latest = await scope.get<number>(LatestKey);
+  if (latest === number) {
+    await scope.delete(LatestKey);
+  }
 }
 
 export interface TimestampMarker {
@@ -693,60 +743,69 @@ async function clearAuthorLinks(
   const counter = await readCounter(services, guildId);
   const scope = guildData(services, guildId);
 
-  for (
-    let start = 1;
-    start <= counter;
-    start += AuthorLinkBatchSize
-  ) {
-    const end = Math.min(counter, start + AuthorLinkBatchSize - 1);
-    const numbers: number[] = [];
+  for (let start = 1; start <= counter; start += CounterBatchSize) {
+    const end = Math.min(counter, start + CounterBatchSize - 1);
+    const keys: string[] = [];
     for (let number = start; number <= end; number += 1) {
-      numbers.push(number);
+      keys.push(`${IndexPrefix}${number}`);
     }
-    await Promise.all(
-      numbers.map(async (number) => {
-        const record = await getConfession(services, guildId, number);
-        if (
-          record &&
-          record.meta.authorHash === targetHash &&
-          record.meta.replyToken != null
-        ) {
-          const updated: ConfessionMeta = {
-            ...record.meta,
-            replyToken: null,
-          };
-          await messageData(services, guildId, record.index.messageId).set(
-            MetaKey,
-            updated,
-          );
-          cleared += 1;
-        }
-
-        const replies = await listPrefixed<ReplyRecord>(
-          scope,
-          `${ReplyIndexPrefix}${number}.`,
-        );
-        await Promise.all(
-          replies
-            .filter(
-              (entry) =>
-                entry.value.authorHash === targetHash &&
-                entry.value.replyToken != null,
-            )
-            .map(async (entry) => {
-              const updated: ReplyRecord = {
-                ...entry.value,
-                replyToken: null,
-              };
-              await scope.set(
-                `${ReplyIndexPrefix}${entry.value.path}`,
-                updated,
-              );
-              cleared += 1;
-            }),
-        );
-      }),
+    const indices = await scope.getMany<ConfessionIndex>(keys);
+    const entries = [...indices.values()].filter(
+      (index): index is ConfessionIndex => index !== null,
     );
+    for (
+      let offset = 0;
+      offset < entries.length;
+      offset += AuthorLinkBatchSize
+    ) {
+      const chunk = entries.slice(offset, offset + AuthorLinkBatchSize);
+      await Promise.all(
+        chunk.map(async (index) => {
+          const msgScope = messageData(services, guildId, index.messageId);
+          const meta = await msgScope.get<ConfessionMeta>(MetaKey);
+          if (
+            meta &&
+            meta.authorHash === targetHash &&
+            meta.replyToken != null
+          ) {
+            await msgScope.set(MetaKey, { ...meta, replyToken: null });
+            cleared += 1;
+          }
+        }),
+      );
+    }
+  }
+
+  let after: string | undefined;
+  for (;;) {
+    const page = await scope.list<ReplyRecord>({
+      prefix: ReplyIndexPrefix,
+      limit: ListPageSize,
+      ...(after === undefined ? {} : { after }),
+    });
+    const matching = page.rows.filter(
+      (entry) =>
+        entry.value.authorHash === targetHash && entry.value.replyToken != null,
+    );
+    for (
+      let offset = 0;
+      offset < matching.length;
+      offset += AuthorLinkBatchSize
+    ) {
+      const chunk = matching.slice(offset, offset + AuthorLinkBatchSize);
+      await Promise.all(
+        chunk.map(async (entry) => {
+          await scope.set(`${ReplyIndexPrefix}${entry.value.path}`, {
+            ...entry.value,
+            replyToken: null,
+          });
+          cleared += 1;
+        }),
+      );
+    }
+    const last = page.rows.at(-1);
+    if (!page.hasMore || last === undefined) break;
+    after = last.id;
   }
   return cleared;
 }

@@ -10,7 +10,7 @@ Machine-optimized specification for AI agents operating in `lumi-addons` (Lumi v
 ```
 <addon-name>/
   manifest.json      # required: discovery metadata (apiVersion: 3)
-  index.ts           # required: default export defineModule({...})
+  index.ts           # required: default export defineAddon({...})
   commands/          # optional: SlashCommandBuilder + execute()
   listeners/         # optional: defineListener({ event, handler })
   tasks/             # optional: TaskDefinition (5-field cron)
@@ -33,7 +33,7 @@ Override checkout path with `LUMI_PATH=/path/to/lumi-v2`.
 
 ## 3. Import Rules (Enforced by `validate`)
 
-- **Allowed bare specifiers:** `@lumi/module-kit`, `@lumi/module-kit/*`, `@lumi/foundation`, `@lumi/foundation/*`, `@lumi/ui`, `@lumi/ui/*`, `discord.js`, `zod`, `node:*`, `bun:*`.
+- **Allowed bare specifiers:** `@lumi/addon-kit`, `@lumi/addon-kit/*`, `@lumi/module-kit`, `@lumi/module-kit/*`, `@lumi/module-contracts`, `@lumi/module-contracts/*`, `@lumi/ui`, `@lumi/ui/*`, `discord.js`, `zod`, `node:*`, `bun:*`.
 - **Relative imports:** MUST end in `.js` and MUST stay inside the addon directory.
 - **Forbidden imports:** sibling addons, `#src/*`, `#lib/*`, `lumi`, `@lumi-devs/*`, `@lumi/db`, `@lumi/module-runtime`, Prisma/Redis packages, or any unapproved package.
 - **UI:** import components only from `@lumi/ui`. NEVER construct `EmbedBuilder`.

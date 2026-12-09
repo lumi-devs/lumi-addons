@@ -3,7 +3,6 @@ import {
   type CommandDefinition,
   type ModuleServices,
   requireGuild,
-  requireGuildId,
 } from "@lumi/module-kit";
 import {
   type CardReply,
@@ -551,7 +550,7 @@ export const rolementionsCommand: CommandDefinition = {
             .setName("minutes")
             .setDescription("Block duration in minutes")
             .setMinValue(1)
-            .setMaxValue(43200)
+            .setMaxValue(MaxAutoBlockMinutes)
             .setRequired(true),
         ),
     )
@@ -572,18 +571,7 @@ export const rolementionsCommand: CommandDefinition = {
       interaction,
       "This command only works inside a server.",
     );
-    const guildId = requireGuildId(interaction.guildId);
-    if (!guildId) {
-      await interaction.reply(
-        ephemeralCard(
-          makeErrorCard(
-            "Server Only",
-            "This command only works inside a server.",
-          ),
-        ),
-      );
-      return;
-    }
+    const guildId = guild.id;
     if (!services.modules.isEnabled(guildId, ModuleName)) {
       await interaction.reply(
         ephemeralCard(

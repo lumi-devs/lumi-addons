@@ -9,6 +9,7 @@ import {
 import {
   cardCreateOptions,
   ephemeralCard,
+  formatTimestamp,
   makeErrorCard,
   makeSuccessCard,
 } from "@lumi/ui";
@@ -55,25 +56,22 @@ export const dragmeCommand: CommandDefinition = {
     );
     const guildId = guild.id;
 
-    if (!services.modules.isEnabled(guildId, ModuleName)) {
-      await interaction.reply(
-        ephemeralCard(
-          makeErrorCard(
-            "Module Disabled",
-            "Drag Me is disabled in this server.",
-          ),
-        ),
-      );
-      return;
-    }
-
     const fail = async (title: string, body: string) => {
       await interaction.reply(
         ephemeralCard(makeErrorCard(title, body)),
       );
     };
 
-    const config = await getConfig(services, guild.id);
+    if (!services.modules.isEnabled(guildId, ModuleName)) {
+      await fail("Module Disabled", "Drag Me is disabled in this server.");
+      return;
+    }
+
+    const [config, member, botMember] = await Promise.all([
+      getConfig(services, guild.id),
+      resolveMember(guild, interaction.user.id),
+      resolveBotMember(guild),
+    ]);
     if (!config.requestChannelId) {
       await fail(
         "Not Set Up",
@@ -82,7 +80,6 @@ export const dragmeCommand: CommandDefinition = {
       return;
     }
 
-    const member = await resolveMember(guild, interaction.user.id);
     if (!member) {
       await fail("Error", "Could not resolve your server membership.");
       return;
@@ -108,9 +105,11 @@ export const dragmeCommand: CommandDefinition = {
       return;
     }
 
-    const channel = await guild.channels
-      .fetch(channelOption.id)
-      .catch(() => null);
+    const [channel, targetMember, requestChannel] = await Promise.all([
+      guild.channels.fetch(channelOption.id).catch(() => null),
+      resolveMember(guild, targetUser.id),
+      guild.channels.fetch(config.requestChannelId).catch(() => null),
+    ]);
     if (
       !channel ||
       (channel.type !== ChannelType.GuildVoice &&
@@ -120,7 +119,6 @@ export const dragmeCommand: CommandDefinition = {
       return;
     }
 
-    const targetMember = await resolveMember(guild, targetUser.id);
     if (targetMember?.voice.channelId !== channel.id) {
       await fail(
         "Can't Do That",
@@ -129,7 +127,6 @@ export const dragmeCommand: CommandDefinition = {
       return;
     }
 
-    const botMember = await resolveBotMember(guild);
     if (!botMember) {
       await fail("Error", "Could not resolve the bot's server membership.");
       return;
@@ -176,9 +173,6 @@ export const dragmeCommand: CommandDefinition = {
       return;
     }
 
-    const requestChannel = await guild.channels
-      .fetch(config.requestChannelId)
-      .catch(() => null);
     if (
       !requestChannel?.isTextBased() ||
       !("send" in requestChannel)
@@ -209,7 +203,7 @@ export const dragmeCommand: CommandDefinition = {
       services,
       `${ModuleName}:create:${guildId}:${interaction.user.id}`,
       async (): Promise<
-        | { ok: true }
+        | { ok: true; expiresAt: number }
         | { ok: false; title: string; body: string }
       > => {
         const existing = await getPendingRequest(
@@ -268,7 +262,7 @@ export const dragmeCommand: CommandDefinition = {
           };
         }
 
-        return { ok: true };
+        return { ok: true, expiresAt: request.expiresAt };
       },
     );
 
@@ -281,14 +275,9 @@ export const dragmeCommand: CommandDefinition = {
       ephemeralCard(
         makeSuccessCard(
           "Request Posted",
-          `Asked the members of ${channelMention(channel.id)} to drag you in. The card is in ${channelMention(requestChannel.id)} and expires ${formatExpiry(timeoutMs)}.`,
+          `Asked the members of ${channelMention(channel.id)} to drag you in. The card is in ${channelMention(requestChannel.id)} and expires ${formatTimestamp(new Date(creation.expiresAt), "R")}.`,
         ),
       ),
     );
   },
 };
-
-function formatExpiry(timeoutMs: number): string {
-  const minutes = Math.round(timeoutMs / 60_000);
-  return `in ${minutes} minute${minutes === 1 ? "" : "s"}`;
-}

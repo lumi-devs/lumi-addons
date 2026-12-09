@@ -109,7 +109,13 @@ export const rotateTask: TaskDefinition = {
             if (!state.enabled || now < state.nextAt) return;
 
             const entries = await getEntries(services, controller.guildId);
-            if (entries.length === 0) return;
+            if (entries.length === 0) {
+              await saveState(services, controller.guildId, {
+                ...state,
+                nextAt: now + state.intervalSeconds * 1_000,
+              });
+              return;
+            }
 
             await applyNext(services, controller.guildId, state, entries, now);
           },

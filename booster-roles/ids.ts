@@ -19,6 +19,7 @@ export const Ids = {
   modalColor: (userId: string) => `${IdPrefix}modal-color:${userId}`,
   adminBlacklistPage: (userId: string) =>
     `${IdPrefix}admin-blacklist-page:${userId}`,
+  adminListPage: (userId: string) => `${IdPrefix}admin-list-page:${userId}`,
 } as const;
 
 export interface ParsedInteractionId {

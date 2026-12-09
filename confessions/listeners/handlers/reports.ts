@@ -108,6 +108,7 @@ export async function handleReportButton(
   services: ModuleServices,
   number: number,
 ): Promise<void> {
+  await deferEphemeral(interaction);
   const guildId = await requireEnabledGuild(interaction, services);
   if (!guildId) return;
 
@@ -159,6 +160,7 @@ export async function handleReportReply(
   number: number,
   path: string,
 ): Promise<void> {
+  await deferEphemeral(interaction);
   const guildId = await requireEnabledGuild(interaction, services);
   if (!guildId) return;
 
@@ -195,10 +197,9 @@ export async function handleReportReply(
     title: `🚨 Reply Report #${path}`,
     lines: [
       `**Reporter:** <@${interaction.user.id}> (${interaction.user.id})`,
-      `**Author Hash:** \`${reply.authorHash}\``,
       `**Confession:** #${number}`,
       `**Reply:** #${path}`,
-      `**Content:** ${reply.text}`,
+      `**Channel:** <#${reply.channelId}>`,
       `[Jump to message](${jumpUrl})`,
     ],
     alreadyReported:

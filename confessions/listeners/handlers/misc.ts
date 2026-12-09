@@ -1,4 +1,4 @@
-import type { ModuleServices } from "@lumi/module-kit";
+import { isSnowflake, type ModuleServices } from "@lumi/module-kit";
 import {
   cardMessage,
   createActionButton,
@@ -8,11 +8,7 @@ import {
   makeWarningCard,
   row,
 } from "@lumi/ui";
-import {
-  type ButtonInteraction,
-  ButtonStyle,
-  MessageFlags,
-} from "discord.js";
+import { type ButtonInteraction, ButtonStyle } from "discord.js";
 import { listRecentConfessions, setReplyDmOptOut } from "../../data.js";
 import {
   buildConfessionList,
@@ -26,7 +22,7 @@ export async function handleDmOptOut(
   guildId: string | undefined,
   optOut: boolean,
 ): Promise<void> {
-  if (!guildId) return;
+  if (!guildId || !isSnowflake(guildId)) return;
   await setReplyDmOptOut(services, guildId, interaction.user.id, optOut);
 
   const card = optOut
@@ -50,19 +46,12 @@ export async function handleDmOptOut(
         "You'll be DM'd when someone replies to you again.",
       );
 
-  const payload = interaction.inGuild() ? ephemeralCard(card) : card;
   if (interaction.deferred || interaction.replied) {
-    await interaction.editReply(cardMessage(payload)).catch(() => undefined);
+    await interaction.editReply(cardMessage(card)).catch(() => undefined);
     return;
   }
-  await interaction
-    .reply({
-      ...payload,
-      ...(interaction.inGuild()
-        ? { flags: (payload.flags ?? 0) | MessageFlags.Ephemeral }
-        : {}),
-    })
-    .catch(() => undefined);
+  const payload = interaction.inGuild() ? ephemeralCard(card) : card;
+  await interaction.reply(payload).catch(() => undefined);
 }
 
 export async function handleListButton(

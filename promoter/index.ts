@@ -1,8 +1,8 @@
 import {
-  canManageRole,
   defineModule,
   type ListenerDefinition,
   type ModuleServices,
+  resolveManageableRole,
   type TaskDefinition,
 } from "@lumi/module-kit";
 import { type CardReply, ephemeralCard, makeErrorCard } from "@lumi/ui";
@@ -127,11 +127,9 @@ const interactionListener: ListenerDefinition = {
       .catch(() => null);
     if (!member) {
       await interaction.editReply(
-        ephemeralCard(
-          makeErrorCard(
-            "Member Not Found",
-            "You are not a member of this server.",
-          ),
+        makeErrorCard(
+          "Member Not Found",
+          "You are not a member of this server.",
         ),
       );
       return;
@@ -187,7 +185,7 @@ const interactionListener: ListenerDefinition = {
         break;
     }
 
-    await interaction.editReply(ephemeralCard(card));
+    await interaction.editReply(card);
   },
 };
 
@@ -218,20 +216,17 @@ const promoterModule = defineModule({
       if (guild) {
         const config = await getConfig(services, guildId);
         if (config.promoterRoleId) {
-          const [member, role] = await Promise.all([
+          const [member, roleCheck] = await Promise.all([
             guild.members.fetch(userId).catch(() => null),
-            guild.roles
-              .fetch(config.promoterRoleId)
-              .catch(() => null),
+            resolveManageableRole(guild, config.promoterRoleId),
           ]);
           const canRemove =
             member !== null &&
-            role !== null &&
-            canManageRole(guild, role).ok &&
-            member.roles.cache.has(role.id);
+            roleCheck.ok &&
+            member.roles.cache.has(roleCheck.role.id);
           if (canRemove) {
             const removed = await member.roles
-              .remove(role, "Promoter: user data deletion")
+              .remove(roleCheck.role, "Promoter: user data deletion")
               .then(() => true)
               .catch(() => false);
             if (removed) notes.push("Removed the promoter role.");
@@ -245,10 +240,6 @@ const promoterModule = defineModule({
   commands: [promoterCommand],
   listeners: [presenceListener, memberUpdateListener, interactionListener],
   tasks: [sweepTask],
-  async onLoad() {
-    return [];
-  },
-  async onUnload() {},
 });
 
 export default promoterModule;

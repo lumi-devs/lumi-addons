@@ -53,7 +53,6 @@ export const blackjackCommand: CommandDefinition = {
   data: new SlashCommandBuilder()
     .setName("blackjack")
     .setDescription("Play blackjack against the dealer")
-    .setDMPermission(false)
     .addIntegerOption((option) =>
       option
         .setName("bet")
@@ -83,9 +82,7 @@ export const blackjackCommand: CommandDefinition = {
       config.blackjackMax,
     );
     if (invalid) {
-      await interaction.editReply(
-        ephemeralCard(makeErrorCard("Invalid Bet", invalid)),
-      );
+      await interaction.editReply(makeErrorCard("Invalid Bet", invalid));
       return;
     }
 
@@ -150,9 +147,7 @@ export const blackjackCommand: CommandDefinition = {
 
     if (!attempt.acquired) {
       await interaction.editReply(
-        ephemeralCard(
-          makeErrorCard("Blackjack", "The table is busy. Try again."),
-        ),
+        makeErrorCard("Blackjack", "The table is busy. Try again."),
       );
       return;
     }
@@ -161,21 +156,17 @@ export const blackjackCommand: CommandDefinition = {
     switch (result.kind) {
       case "busy":
         await interaction.editReply(
-          ephemeralCard(
-            makeErrorCard(
-              "Game In Progress",
-              "Finish your current table or wait for it to expire.",
-            ),
+          makeErrorCard(
+            "Game In Progress",
+            "Finish your current table or wait for it to expire.",
           ),
         );
         return;
       case "insufficient":
         await interaction.editReply(
-          ephemeralCard(
-            makeErrorCard(
-              "Insufficient Funds",
-              `You need ${bet} coins to place that bet.`,
-            ),
+          makeErrorCard(
+            "Insufficient Funds",
+            `You need ${bet} coins to place that bet.`,
           ),
         );
         return;
@@ -326,12 +317,10 @@ export async function handleBlackjackButton(
       return;
     case "expired":
       await interaction.editReply(
-        ephemeralCard(
-          makeInfoCard("Blackjack Expired", [
-            `Bet forfeited — ${outcome.state.bet} coins`,
-            "The five-minute table limit was reached.",
-          ]),
-        ),
+        makeInfoCard("Blackjack Expired", [
+          `Bet forfeited — ${outcome.state.bet} coins`,
+          "The five-minute table limit was reached.",
+        ]),
       );
       return;
     case "settled":

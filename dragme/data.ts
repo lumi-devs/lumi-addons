@@ -81,12 +81,26 @@ export async function listPendingRequests(
   guildId: string,
   limit = 5_000,
 ): Promise<Array<{ requesterId: string; request: DragRequest }>> {
-  const page = await pendingScope(services, guildId).list<DragRequest>({
-    prefix: PendingPrefix,
-    limit,
-  });
-  return page.rows.map((row) => ({
-    requesterId: row.key.slice(PendingPrefix.length),
-    request: row.value,
-  }));
+  const scope = pendingScope(services, guildId);
+  const results: Array<{ requesterId: string; request: DragRequest }> = [];
+  let after: string | undefined;
+
+  for (;;) {
+    const page = await scope.list<DragRequest>({
+      prefix: PendingPrefix,
+      limit,
+      ...(after !== undefined ? { after } : {}),
+    });
+    for (const row of page.rows) {
+      results.push({
+        requesterId: row.key.slice(PendingPrefix.length),
+        request: row.value,
+      });
+    }
+    const next = page.rows.at(-1)?.id;
+    if (!page.hasMore || next === undefined) break;
+    after = next;
+  }
+
+  return results;
 }

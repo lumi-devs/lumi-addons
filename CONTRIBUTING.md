@@ -29,7 +29,7 @@ Set `LUMI_PATH=/path/to/lumi-v2` if the checkout is elsewhere.
 
 - **Flat modules.** One directory per addon, `name` equals the directory. No supermodules, no nested addons.
 - **Zero cross-addon imports.** Never import from a sibling addon.
-- **Allowed imports only:** `@lumi/module-kit`, `@lumi/foundation`, `@lumi/ui`, `discord.js`, `zod`, `node:*`, and relative `.js` paths inside the addon.
+- **Allowed imports only:** `@lumi/addon-kit`, `@lumi/module-kit`, `@lumi/module-contracts`, `@lumi/ui`, `discord.js`, `zod`, `node:*`, `bun:*`, and relative `.js` paths inside the addon.
 - **No `new EmbedBuilder()`.** All responses go through card builders from `@lumi/ui`.
 - **No direct database access.** Use `services.data`; the repository layer is stripped from add-ons. Never import Prisma or Redis packages.
 - **No `defaultMemberPermissions` on builders.** Use `requiredPermit` plus a runtime Discord permission check.
@@ -42,7 +42,7 @@ Set `LUMI_PATH=/path/to/lumi-v2` if the checkout is elsewhere.
 ```
 my-addon/
   manifest.json   # discovery metadata (apiVersion 3)
-  index.ts        # default export: defineModule({...})
+  index.ts        # default export: defineAddon({...})
   commands/       # command definitions
   listeners/      # discord.js listeners
   tasks/          # cron task definitions

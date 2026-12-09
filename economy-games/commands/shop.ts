@@ -1,6 +1,5 @@
 import {
   type CommandDefinition,
-  requireGuild,
   requireGuildId,
   withKeyLock,
   withTryKeyLock,
@@ -53,7 +52,6 @@ export const shopCommand: CommandDefinition = {
   data: new SlashCommandBuilder()
     .setName("gameshop")
     .setDescription("Browse, buy, and use server shop items")
-    .setDMPermission(false)
     .addSubcommand((sub) =>
       sub
         .setName("view")
@@ -133,12 +131,10 @@ export const shopCommand: CommandDefinition = {
     if (subcommand === "view") {
       if (items.length === 0) {
         await interaction.editReply(
-          ephemeralCard(
-            makeEmptyCard(
-              "Shop",
-              "The shop is empty.",
-              "An administrator can add items in the module configuration.",
-            ),
+          makeEmptyCard(
+            "Shop",
+            "The shop is empty.",
+            "An administrator can add items in the module configuration.",
           ),
         );
         return;
@@ -163,9 +159,7 @@ export const shopCommand: CommandDefinition = {
       const item = findShopItem(items, name);
       if (!item) {
         await interaction.editReply(
-          ephemeralCard(
-            makeErrorCard("Unknown Item", unknownItemMessage(items, name)),
-          ),
+          makeErrorCard("Unknown Item", unknownItemMessage(items, name)),
         );
         return;
       }
@@ -240,19 +234,15 @@ export const shopCommand: CommandDefinition = {
 
       if (outcome.kind === "sold_out") {
         await interaction.editReply(
-          ephemeralCard(
-            makeErrorCard("Sold Out", `**${item.name}** is sold out.`),
-          ),
+          makeErrorCard("Sold Out", `**${item.name}** is sold out.`),
         );
         return;
       }
       if (outcome.kind === "insufficient") {
         await interaction.editReply(
-          ephemeralCard(
-            makeErrorCard(
-              "Insufficient Funds",
-              `**${item.name}** costs ${formatMoney(price)}.`,
-            ),
+          makeErrorCard(
+            "Insufficient Funds",
+            `**${item.name}** costs ${formatMoney(price)}.`,
           ),
         );
         return;
@@ -283,12 +273,10 @@ export const shopCommand: CommandDefinition = {
       const entries = await listInventory(services, guildId, userId);
       if (entries.length === 0) {
         await interaction.editReply(
-          ephemeralCard(
-            makeEmptyCard(
-              "Inventory",
-              "Your inventory is empty.",
-              "Buy something with `/gameshop buy`.",
-            ),
+          makeEmptyCard(
+            "Inventory",
+            "Your inventory is empty.",
+            "Buy something with `/gameshop buy`.",
           ),
         );
         return;
@@ -323,19 +311,15 @@ export const shopCommand: CommandDefinition = {
       const item = findShopItem(items, name);
       if (!item) {
         await interaction.editReply(
-          ephemeralCard(
-            makeErrorCard("Unknown Item", unknownItemMessage(items, name)),
-          ),
+          makeErrorCard("Unknown Item", unknownItemMessage(items, name)),
         );
         return;
       }
       if (!item.consumable && !item.roleId) {
         await interaction.editReply(
-          ephemeralCard(
-            makeErrorCard(
-              "Not Usable",
-              `**${item.name}** is a collectible and cannot be used.`,
-            ),
+          makeErrorCard(
+            "Not Usable",
+            `**${item.name}** is a collectible and cannot be used.`,
           ),
         );
         return;
@@ -383,21 +367,14 @@ export const shopCommand: CommandDefinition = {
 
       if (!attempt.acquired) {
         await interaction.editReply(
-          ephemeralCard(
-            makeErrorCard("Shop", "That item is already being used."),
-          ),
+          makeErrorCard("Shop", "That item is already being used."),
         );
         return;
       }
       const used = attempt.result;
       if (used.kind === "none") {
         await interaction.editReply(
-          ephemeralCard(
-            makeErrorCard(
-              "Not Owned",
-              `You do not own **${item.name}**.`,
-            ),
-          ),
+          makeErrorCard("Not Owned", `You do not own **${item.name}**.`),
         );
         return;
       }
@@ -424,27 +401,26 @@ export const shopCommand: CommandDefinition = {
     }
 
     if (subcommand === "equip") {
-      const guild = requireGuild(
-        interaction,
-        "Role items only work in a server.",
-      );
+      const guild = interaction.guild;
+      if (!guild) {
+        await interaction.editReply(
+          makeErrorCard("Server Only", "Role items only work in a server."),
+        );
+        return;
+      }
       const name = interaction.options.getString("item", true);
       const item = findShopItem(items, name);
       if (!item) {
         await interaction.editReply(
-          ephemeralCard(
-            makeErrorCard("Unknown Item", unknownItemMessage(items, name)),
-          ),
+          makeErrorCard("Unknown Item", unknownItemMessage(items, name)),
         );
         return;
       }
       if (!item.roleId) {
         await interaction.editReply(
-          ephemeralCard(
-            makeErrorCard(
-              "No Role",
-              `**${item.name}** does not grant a role.`,
-            ),
+          makeErrorCard(
+            "No Role",
+            `**${item.name}** does not grant a role.`,
           ),
         );
         return;
@@ -457,11 +433,9 @@ export const shopCommand: CommandDefinition = {
       );
       if (ownedCount <= 0) {
         await interaction.editReply(
-          ephemeralCard(
-            makeErrorCard(
-              "Not Owned",
-              `You do not own **${item.name}**. Buy it with \`/gameshop buy\` first.`,
-            ),
+          makeErrorCard(
+            "Not Owned",
+            `You do not own **${item.name}**. Buy it with \`/gameshop buy\` first.`,
           ),
         );
         return;
@@ -469,27 +443,21 @@ export const shopCommand: CommandDefinition = {
       const result = await toggleRole(guild, userId, item.roleId);
       if (!result.toggled) {
         await interaction.editReply(
-          ephemeralCard(
-            makeErrorCard("Role Update Failed", roleToggleNote(result)),
-          ),
+          makeErrorCard("Role Update Failed", roleToggleNote(result)),
         );
         return;
       }
       await interaction.editReply(
-        ephemeralCard(
-          makeSuccessCard(
-            result.equipped ? `Equipped ${item.name}` : `Unequipped ${item.name}`,
-            result.equipped
-              ? `<@&${item.roleId}> was granted.`
-              : `<@&${item.roleId}> was removed.`,
-          ),
+        makeSuccessCard(
+          result.equipped ? `Equipped ${item.name}` : `Unequipped ${item.name}`,
+          result.equipped
+            ? `<@&${item.roleId}> was granted.`
+            : `<@&${item.roleId}> was removed.`,
         ),
       );
       return;
     }
 
-    await interaction.editReply(
-      ephemeralCard(makeErrorCard("Shop", "Unknown subcommand.")),
-    );
+    await interaction.editReply(makeErrorCard("Shop", "Unknown subcommand."));
   },
 };

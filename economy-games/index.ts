@@ -22,7 +22,6 @@ import { rouletteCommand } from "./commands/roulette.js";
 import { shopCommand } from "./commands/shop.js";
 import { slotsCommand } from "./commands/slots.js";
 import { ConfigSchema, ModuleName } from "./data.js";
-import { migrateLegacyStock } from "./migration.js";
 
 const interactionListener: ListenerDefinition = {
   event: "interactionCreate",
@@ -55,8 +54,22 @@ const moduleDefinition: ModuleDefinition = defineAddon({
       guildId: string,
       userId: string,
     ) {
-      const page = await services.data.member(guildId, userId).list();
-      return { records: page.rows };
+      const scope = services.data.member(guildId, userId);
+      const records: Array<{ key: string; value: unknown }> = [];
+      let after: string | undefined;
+      for (;;) {
+        const page = await scope.list({
+          limit: 500,
+          ...(after === undefined ? {} : { after }),
+        });
+        for (const row of page.rows) {
+          records.push({ key: row.key, value: row.value });
+        }
+        const last = page.rows.at(-1);
+        if (!page.hasMore || last === undefined) break;
+        after = last.id;
+      }
+      return { records };
     },
     async deleteUserData(
       services: ModuleServices,
@@ -82,9 +95,6 @@ const moduleDefinition: ModuleDefinition = defineAddon({
   ],
   listeners: [interactionListener],
   tasks: [],
-  async onReady(services) {
-    await migrateLegacyStock(services);
-  },
 });
 
 export default moduleDefinition;

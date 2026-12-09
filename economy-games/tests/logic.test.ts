@@ -108,24 +108,19 @@ describe("Blackjack: handValue", () => {
   });
 
   it("handles multiple aces correctly", () => {
-    // Two aces = 12 (11 + 1)
     expect(handValue([{ rank: "A", suit: "spades" as const }, { rank: "A", suit: "hearts" as const }])).toBe(12);
-    // Three aces = 13 (11 + 1 + 1)
     expect(handValue([{ rank: "A", suit: "spades" as const }, { rank: "A", suit: "hearts" as const }, { rank: "A", suit: "diamonds" as const }])).toBe(13);
-    // Four aces = 14
     expect(handValue([
       { rank: "A", suit: "spades" as const },
       { rank: "A", suit: "hearts" as const },
       { rank: "A", suit: "diamonds" as const },
       { rank: "A", suit: "clubs" as const },
     ])).toBe(14);
-    // A, A, 9 = 21 (11 + 1 + 9)
     expect(handValue([
       { rank: "A", suit: "spades" as const },
       { rank: "A", suit: "hearts" as const },
       { rank: "9", suit: "diamonds" as const },
     ])).toBe(21);
-    // A, A, 10 = 12 (1 + 1 + 10)
     expect(handValue([
       { rank: "A", suit: "spades" as const },
       { rank: "A", suit: "hearts" as const },
@@ -317,11 +312,8 @@ describe("Blackjack: naturalPayout", () => {
   });
 
   it("handles large bets without precision loss (using bigint arithmetic)", () => {
-    // This test documents the current behavior - Number(bet) loses precision for large bets
-    const largeBet = 9007199254740993n; // 2^53 + 1, beyond safe integer
+    const largeBet = 9007199254740993n;
     const result = naturalPayout(largeBet, 1.5);
-    // Current implementation converts to Number, losing precision
-    // This is a known limitation
     expect(typeof result).toBe("bigint");
   });
 });
@@ -441,8 +433,7 @@ describe("Roulette: resolveRoulette", () => {
 
 describe("Crime: rollCrime", () => {
   it("returns success with payout in range for low tier", () => {
-    const tier = CrimeTiers[0]!; // low
-    // Run many times to verify probability and range
+    const tier = CrimeTiers[0]!;
     let successCount = 0;
     for (let i = 0; i < 1000; i++) {
       const outcome = rollCrime(tier);
@@ -454,13 +445,12 @@ describe("Crime: rollCrime", () => {
         expect(outcome.payout).toBe(0n);
       }
     }
-    // 70% success rate, so expect ~700 successes
     expect(successCount).toBeGreaterThan(600);
     expect(successCount).toBeLessThan(800);
   });
 
   it("returns success with payout in range for medium tier", () => {
-    const tier = CrimeTiers[1]!; // medium
+    const tier = CrimeTiers[1]!;
     let successCount = 0;
     for (let i = 0; i < 1000; i++) {
       const outcome = rollCrime(tier);
@@ -472,13 +462,12 @@ describe("Crime: rollCrime", () => {
         expect(outcome.payout).toBe(0n);
       }
     }
-    // 55% success rate
     expect(successCount).toBeGreaterThan(450);
     expect(successCount).toBeLessThan(650);
   });
 
   it("returns success with payout in range for high tier", () => {
-    const tier = CrimeTiers[2]!; // high
+    const tier = CrimeTiers[2]!;
     let successCount = 0;
     for (let i = 0; i < 1000; i++) {
       const outcome = rollCrime(tier);
@@ -490,7 +479,6 @@ describe("Crime: rollCrime", () => {
         expect(outcome.payout).toBe(0n);
       }
     }
-    // 40% success rate
     expect(successCount).toBeGreaterThan(300);
     expect(successCount).toBeLessThan(500);
   });

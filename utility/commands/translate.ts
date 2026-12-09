@@ -157,6 +157,7 @@ export async function translateText(
   target: string,
   cache?: ModuleServices["cache"],
   fetcher: typeof fetchTranslation = fetchTranslation,
+  logger?: ModuleServices["observability"]["logger"],
 ): Promise<{ ok: true; value: Translation } | { ok: false; error: string }> {
   if (!cache) return fetcher(text, target);
   const key = translationCacheKey(target, text);
@@ -170,12 +171,17 @@ export async function translateText(
       }
       return result.value;
     })
-    .catch(() => null);
+    .catch((error) => {
+      logger?.warn("translation cache read failed", { error });
+      return null;
+    });
   if (failure !== null) return { ok: false, error: failure };
   if (isCachedTranslation(cached)) return { ok: true, value: cached };
   const result = await fetcher(text, target);
   if (result.ok) {
-    await cache.set(key, result.value, CACHE_TTL_MS).catch(() => undefined);
+    await cache.set(key, result.value, CACHE_TTL_MS).catch((error) => {
+      logger?.warn("translation cache write failed", { error });
+    });
   }
   return result;
 }
@@ -226,7 +232,13 @@ export const translateCommand: CommandDefinition = {
     const inputTruncated = rawText.length > MAX_INPUT_LENGTH;
     const text = inputTruncated ? rawText.slice(0, MAX_INPUT_LENGTH) : rawText;
     await interaction.deferReply({ flags: MessageFlags.Ephemeral });
-    const result = await translateText(text, target, services.cache);
+    const result = await translateText(
+      text,
+      target,
+      services.cache,
+      fetchTranslation,
+      services.observability.logger,
+    );
     if (!result.ok) {
       await interaction.editReply(makeErrorCard("Translation Failed", result.error));
       return;

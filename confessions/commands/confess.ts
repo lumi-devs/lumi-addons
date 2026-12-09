@@ -5,8 +5,7 @@ import { openConfessModal } from "../openConfess.js";
 export const confessCommand: CommandDefinition = {
   data: new SlashCommandBuilder()
     .setName("confess")
-    .setDescription("Submit an anonymous confession.")
-    .setDMPermission(false),
+    .setDescription("Submit an anonymous confession."),
   guildOnly: true,
   async execute(interaction, services) {
     await openConfessModal(interaction, services);

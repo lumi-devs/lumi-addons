@@ -54,11 +54,9 @@ async function runGrind(
   );
   if (!cooldown.ok) {
     await interaction.editReply(
-      ephemeralCard(
-        makeErrorCard(
-          "On Cooldown",
-          `You can ${name} again ${formatTimestamp(new Date(cooldown.expiresAt), "R")}.`,
-        ),
+      makeErrorCard(
+        "On Cooldown",
+        `You can ${name} again ${formatTimestamp(new Date(cooldown.expiresAt), "R")}.`,
       ),
     );
     return;
@@ -87,8 +85,7 @@ function createGrindCommand(
   return {
     data: new SlashCommandBuilder()
       .setName(name)
-      .setDescription(description)
-      .setDMPermission(false),
+      .setDescription(description),
     guildOnly: true,
     async execute(interaction, services) {
       await runGrind(interaction, services, kind, name, description);

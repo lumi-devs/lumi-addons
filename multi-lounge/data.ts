@@ -1,6 +1,10 @@
 import { createHash } from "node:crypto";
 import { defineConfig } from "@lumi/addon-kit";
-import type { ModuleServices, ScopedDataAccessor } from "@lumi/module-kit";
+import {
+  claimCooldown,
+  type ModuleServices,
+  type ScopedDataAccessor,
+} from "@lumi/module-kit";
 import { z } from "zod";
 
 export const ModuleName = "multi-lounge";
@@ -8,7 +12,6 @@ export const ConfigKey = "multi-lounge-config";
 
 const GroupPrefix = "group:";
 const StatsKey = "stats";
-const CooldownPrefix = "create:";
 const MaxKeyLength = 128;
 const ListPageSize = 1000;
 
@@ -184,6 +187,25 @@ export async function readStats(
   return normalizeStats(await guildData(services, guildId).get(StatsKey));
 }
 
+function cooldownKey(guildId: string, baseId: string): string {
+  return `${ModuleName}:create:${guildId}:${baseId}`;
+}
+
+export async function isCreationCooldownActive(
+  services: ModuleServices,
+  guildId: string,
+  baseId: string,
+): Promise<boolean> {
+  try {
+    const raw = await services.locks.getString(cooldownKey(guildId, baseId));
+    if (raw === null) return false;
+    const expiresAt = Number(raw);
+    return Number.isFinite(expiresAt) && expiresAt > Date.now();
+  } catch {
+    return false;
+  }
+}
+
 export async function claimCreationCooldown(
   services: ModuleServices,
   guildId: string,
@@ -191,23 +213,14 @@ export async function claimCreationCooldown(
   seconds: number,
 ): Promise<boolean> {
   if (seconds <= 0) return true;
-  const scope = guildData(services, guildId);
-  const key = `${CooldownPrefix}${baseId}`;
   try {
-    return await scope.withLock(key, async () => {
-      if ((await scope.get<number>(key)) !== null) return false;
-      await scope.set(key, Date.now(), { ttlMs: seconds * 1_000 });
-      return true;
-    });
+    const claim = await claimCooldown(
+      services,
+      cooldownKey(guildId, baseId),
+      seconds * 1_000,
+    );
+    return claim.ok;
   } catch {
     return false;
   }
-}
-
-export async function releaseCreationCooldown(
-  services: ModuleServices,
-  guildId: string,
-  baseId: string,
-): Promise<void> {
-  await guildData(services, guildId).delete(`${CooldownPrefix}${baseId}`);
 }

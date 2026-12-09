@@ -1,24 +1,18 @@
+import type { CommandDefinition } from "@lumi/module-kit";
+import { makeErrorCard } from "@lumi/ui";
+import { SlashCommandBuilder } from "discord.js";
 import {
-  type CommandDefinition,
-  requireGuildId,
-} from "@lumi/module-kit";
-import { ephemeralCard, makeErrorCard } from "@lumi/ui";
-import { MessageFlags, SlashCommandBuilder } from "discord.js";
-import {
-  getConfig,
   parseRouletteChoice,
   resolveRoulette,
   spinRoulette,
-  validateBet,
 } from "../data.js";
-import { economyLedger } from "../economy.js";
 import { rouletteHelpCard, rouletteResultCard } from "../ui.js";
+import { playInstantGame } from "./instantGame.js";
 
 export const rouletteCommand: CommandDefinition = {
   data: new SlashCommandBuilder()
     .setName("roulette")
     .setDescription("Spin the single-zero roulette wheel")
-    .setDMPermission(false)
     .addIntegerOption((option) =>
       option
         .setName("bet")
@@ -34,81 +28,40 @@ export const rouletteCommand: CommandDefinition = {
     ),
   guildOnly: true,
   async execute(interaction, services) {
-    const guildId = requireGuildId(interaction.guildId);
-    if (!guildId) {
-      await interaction.reply(
-        ephemeralCard(
-          makeErrorCard("Server Only", "Roulette only works inside a server."),
-        ),
-      );
-      return;
-    }
-
-    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
-
-    const bet = interaction.options.getInteger("bet", true);
-    const config = await getConfig(services, guildId);
-    const invalid = validateBet(
-      bet,
-      config.rouletteMin,
-      config.rouletteMax,
-    );
-    if (invalid) {
-      await interaction.editReply(
-        ephemeralCard(makeErrorCard("Invalid Bet", invalid)),
-      );
-      return;
-    }
-
-    const rawChoice = interaction.options.getString("choice");
-    if (!rawChoice) {
-      await interaction.editReply(rouletteHelpCard());
-      return;
-    }
-    const choice = parseRouletteChoice(rawChoice);
-    if (!choice) {
-      await interaction.editReply(
-        ephemeralCard(
-          makeErrorCard(
-            "Invalid Choice",
-            "Choose red, black, odd, even, low, high, green, or an exact number from 0 to 36.",
-          ),
-        ),
-      );
-      return;
-    }
-
-    const userId = interaction.user.id;
-    const wager = BigInt(bet);
-    const ledger = economyLedger(services);
-    const paid = await ledger.debit(guildId, userId, wager, {
-      ledger: { type: "roulette_bet", description: `Roulette ${choice.label}` },
-    });
-    if (!paid) {
-      await interaction.editReply(
-        ephemeralCard(
-          makeErrorCard(
-            "Insufficient Funds",
-            `You need ${bet} coins to place that bet.`,
-          ),
-        ),
-      );
-      return;
-    }
-
-    const landed = spinRoulette();
-    const result = resolveRoulette(wager, choice, landed);
-    if (result.payout > 0n) {
-      await ledger.credit(guildId, userId, result.payout, {
-        ledger: {
-          type: "roulette_payout",
+    await playInstantGame(interaction, services, {
+      gameLabel: "Roulette",
+      betType: "roulette_bet",
+      payoutType: "roulette_payout",
+      insufficientAction: "place that bet",
+      bounds: (config) => [config.rouletteMin, config.rouletteMax],
+      async prepare(commandInteraction) {
+        const rawChoice = commandInteraction.options.getString("choice");
+        if (!rawChoice) {
+          await commandInteraction.editReply(rouletteHelpCard());
+          return null;
+        }
+        const choice = parseRouletteChoice(rawChoice);
+        if (!choice) {
+          await commandInteraction.editReply(
+            makeErrorCard(
+              "Invalid Choice",
+              "Choose red, black, odd, even, low, high, green, or an exact number from 0 to 36.",
+            ),
+          );
+          return null;
+        }
+        return {
           description: `Roulette ${choice.label}`,
-        },
-      });
-    }
-
-    await interaction.editReply(
-      rouletteResultCard(wager, choice, landed, result.payout),
-    );
+          play(wager) {
+            const landed = spinRoulette();
+            const result = resolveRoulette(wager, choice, landed);
+            return {
+              payout: result.payout,
+              card: rouletteResultCard(wager, choice, landed, result.payout),
+            };
+          },
+        };
+      },
+    });
   },
 };

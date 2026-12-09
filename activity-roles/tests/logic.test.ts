@@ -8,6 +8,7 @@ import {
   matchingRules,
   matchRuleRoles,
   normalizeActivityType,
+  presenceSignature,
 } from "../logic.js";
 
 describe("normalizeActivityType", () => {
@@ -163,5 +164,46 @@ describe("matchingRules", () => {
     ];
     const roleIds = matchRuleRoles(activities, duplicateRules);
     expect(roleIds).toEqual(["role-1", "role-2"]);
+  });
+});
+
+describe("presenceSignature", () => {
+  it("builds a deterministic signature from status and activities", () => {
+    const sig1 = presenceSignature({
+      status: "online",
+      activities: [
+        {
+          type: ActivityType.Playing,
+          name: "Minecraft",
+          state: "Survival",
+          details: null,
+        },
+      ],
+    });
+    const sig2 = presenceSignature({
+      status: "online",
+      activities: [
+        {
+          type: ActivityType.Playing,
+          name: "Minecraft",
+          state: "Survival",
+          details: null,
+        },
+      ],
+    });
+    const sig3 = presenceSignature({
+      status: "idle",
+      activities: [
+        {
+          type: ActivityType.Playing,
+          name: "Minecraft",
+          state: "Survival",
+          details: null,
+        },
+      ],
+    });
+
+    expect(sig1).toBe(sig2);
+    expect(sig1).not.toBe(sig3);
   });
 });

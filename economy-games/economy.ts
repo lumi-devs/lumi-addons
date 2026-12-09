@@ -28,7 +28,6 @@ export interface EconomyCapabilityApi {
   ): Promise<void>;
 }
 
-// The ledger belongs to the economy module; a missing provider must fail loudly.
 export function economyLedger(services: ModuleServices): EconomyCapabilityApi {
   const ledger =
     services.capabilities?.get<EconomyCapabilityApi>(EconomyCapability);

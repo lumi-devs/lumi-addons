@@ -14,9 +14,9 @@ import {
   clearCooldown,
   deleteConfessionRecords,
   encryptAuthorId,
+  getLatestConfession,
   hasReplyDmOptOut,
   isBanned,
-  listRecentConfessions,
   nextConfessionNumber,
   saveConfession,
 } from "../../data.js";
@@ -171,10 +171,9 @@ export async function handleConfessSubmit(
     return;
   }
 
-  const previous =
-    (await listRecentConfessions(services, guildId).catch(() => [])).find(
-      (item) => item.number < number,
-    ) ?? null;
+  const previous = await getLatestConfession(services, guildId, number).catch(
+    () => null,
+  );
 
   let message: Message;
   try {

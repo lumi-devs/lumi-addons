@@ -19,10 +19,6 @@ const statusModule: ModuleDefinition = defineAddon({
   commands: [statusCommand],
   listeners: [interactionsListener],
   tasks: [rotateTask],
-  async onLoad() {
-    return [];
-  },
-  async onUnload() {},
 });
 
 export default statusModule;

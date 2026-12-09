@@ -1,4 +1,9 @@
-import { AttachmentBuilder, type Message, type ModalSubmitInteraction } from "discord.js";
+import { safeFetchImage } from "@lumi/module-kit";
+import {
+  AttachmentBuilder,
+  type Message,
+  type ModalSubmitInteraction,
+} from "discord.js";
 
 export interface UploadedImage {
   url: string;
@@ -71,13 +76,18 @@ export async function attachmentFromUpload(
   image: UploadedImage,
 ): Promise<AttachmentBuilder | null> {
   if (image.size > MaxImageBytes) return null;
-  const response = await fetch(image.url, {
-    signal: AbortSignal.timeout(15_000),
-  }).catch(() => null);
-  if (!response?.ok) return null;
-  const bytes = Buffer.from(await response.arrayBuffer());
-  if (bytes.byteLength === 0 || bytes.byteLength > MaxImageBytes) return null;
-  return new AttachmentBuilder(bytes, {
-    name: `image.${imageExtension(image.contentType)}`,
-  });
+  try {
+    const { buffer, contentType } = await safeFetchImage(image.url, {
+      maxBytes: MaxImageBytes,
+      timeoutMs: 15_000,
+    });
+    if (buffer.byteLength === 0 || buffer.byteLength > MaxImageBytes) {
+      return null;
+    }
+    return new AttachmentBuilder(buffer, {
+      name: `image.${imageExtension(contentType || image.contentType)}`,
+    });
+  } catch {
+    return null;
+  }
 }

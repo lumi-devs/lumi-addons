@@ -27,7 +27,6 @@ describe("statusMatches", () => {
   });
 
   it("does not match partial words without word boundaries", () => {
-    // Current implementation matches substrings, not whole words
     expect(statusMatches("discord", ["cord"])).toBe(true);
     expect(statusMatches("promoter", ["mote"])).toBe(true);
   });

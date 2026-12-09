@@ -12,7 +12,8 @@ const RulesPerPage = 10;
 export const RulesListPrefix = `${ModuleName}:rules:`;
 
 export function formatRule(rule: ActivityRule): string {
-  return `**${rule.type}** \`${rule.match}\` → <@&${rule.roleId}>`;
+  const safeMatch = rule.match.replaceAll("`", "\\`");
+  return `**${rule.type}** \`${safeMatch}\` → <@&${rule.roleId}>`;
 }
 
 export function rulesPageCard(

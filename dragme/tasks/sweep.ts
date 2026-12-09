@@ -1,4 +1,8 @@
-import { type TaskDefinition, withTryKeyLock } from "@lumi/module-kit";
+import {
+  mapWithConcurrency,
+  type TaskDefinition,
+  withTryKeyLock,
+} from "@lumi/module-kit";
 import {
   listPendingRequests,
   ModuleName,
@@ -33,23 +37,24 @@ export const expireSweepTask: TaskDefinition = {
             },
           );
 
-          for (const { requesterId, request } of pending) {
-            if (request.expiresAt > now) continue;
-
+          const expired = pending.filter(
+            ({ request }) => request.expiresAt <= now,
+          );
+          await mapWithConcurrency(expired, 5, async ({ requesterId }) => {
             try {
               const claimed = await takePendingRequest(
                 services,
                 guildId,
                 requesterId,
               );
-              if (!claimed) continue;
+              if (!claimed) return;
               if (claimed.expiresAt > now) {
                 await savePendingRequest(
                   services,
                   claimed,
                   claimed.expiresAt - now + SweepGraceMs,
                 );
-                continue;
+                return;
               }
               await editRequestCard(services, claimed, expiredCard(claimed));
             } catch (error) {
@@ -58,7 +63,7 @@ export const expireSweepTask: TaskDefinition = {
                 { guildId, error },
               );
             }
-          }
+          });
         }
       },
     );

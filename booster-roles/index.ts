@@ -3,10 +3,11 @@ import {
   deleteGuildUserData,
   deleteUserData,
 } from "@lumi/addon-kit";
-import type {
-  ListenerDefinition,
-  ModuleDefinition,
-  ModuleServices,
+import {
+  type ListenerDefinition,
+  type ModuleDefinition,
+  type ModuleServices,
+  mapWithConcurrency,
 } from "@lumi/module-kit";
 import type { Interaction } from "discord.js";
 import boosterRoleCommand from "./commands/boosterrole.js";
@@ -50,37 +51,40 @@ const boosterRolesModule: ModuleDefinition = defineAddon({
   config: ConfigSchema,
   dataLifecycle: {
     async exportUserData(services, guildId, userId) {
-      const entries = await services.data.member(guildId, userId).list();
-      const blacklist = await getBlacklistRecord(services, guildId, userId);
-      const index = await getUserRoleIndex(services, guildId, userId);
+      const [entries, blacklist, index] = await Promise.all([
+        services.data.member(guildId, userId).list(),
+        getBlacklistRecord(services, guildId, userId),
+        getUserRoleIndex(services, guildId, userId),
+      ]);
       const roleIds = [...new Set([...index.owned, ...index.shared])];
-      const roles: RoleRecord[] = [];
-      for (const roleId of roleIds) {
-        const record = await getRoleById(services, guildId, roleId);
-        if (record) roles.push(record);
-      }
+      const loadedRoles = await mapWithConcurrency(roleIds, 5, (roleId) =>
+        getRoleById(services, guildId, roleId),
+      );
+      const roles = loadedRoles.filter(
+        (record): record is RoleRecord => record !== null,
+      );
       return { entries: entries.rows, blacklist, roles };
     },
     async deleteUserData(services, guildId, userId) {
       const guildIds = new Set<string>([guildId]);
-      for (const targetGuildId of services.client.guilds.cache.keys()) {
-        const indexPage = await services.data
-          .member(targetGuildId, userId)
-          .list({ limit: 1 });
-        const blacklist = await getBlacklistRecord(
-          services,
-          targetGuildId,
-          userId,
-        );
-        if (indexPage.rows.length > 0 || blacklist) {
-          guildIds.add(targetGuildId);
-        }
-      }
+      await mapWithConcurrency(
+        [...services.client.guilds.cache.keys()],
+        5,
+        async (targetGuildId) => {
+          const [indexPage, blacklist] = await Promise.all([
+            services.data.member(targetGuildId, userId).list({ limit: 1 }),
+            getBlacklistRecord(services, targetGuildId, userId),
+          ]);
+          if (indexPage.rows.length > 0 || blacklist) {
+            guildIds.add(targetGuildId);
+          }
+        },
+      );
 
       let roles = 0;
       let shares = 0;
       let records = 0;
-      for (const targetGuildId of guildIds) {
+      await mapWithConcurrency([...guildIds], 3, async (targetGuildId) => {
         const config = await getConfig(services, targetGuildId);
         const result = await purgeUserRoles(
           services,
@@ -90,13 +94,12 @@ const boosterRolesModule: ModuleDefinition = defineAddon({
         );
         roles += result.roles;
         shares += result.shares;
-        records += (
-          await deleteGuildUserData(services, targetGuildId, userId)
-        ).deleted;
-        if (await removeBlacklist(services, targetGuildId, userId)) {
-          records += 1;
-        }
-      }
+        const [deletedGuild, removedBlacklist] = await Promise.all([
+          deleteGuildUserData(services, targetGuildId, userId),
+          removeBlacklist(services, targetGuildId, userId),
+        ]);
+        records += deletedGuild.deleted + (removedBlacklist ? 1 : 0);
+      });
 
       records += (await deleteUserData(services, userId)).deleted;
       return {
@@ -113,10 +116,6 @@ const boosterRolesModule: ModuleDefinition = defineAddon({
   commands: [boosterRoleCommand],
   listeners: [memberUpdateListener, memberRemoveListener, interactionListener],
   tasks: [sweepTask],
-  async onLoad() {
-    return [];
-  },
-  async onUnload() {},
 });
 
 export default boosterRolesModule;

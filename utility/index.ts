@@ -18,10 +18,6 @@ const module: ModuleDefinition = defineAddon({
   commands: [stealCommand, translateCommand],
   listeners: [],
   tasks: [],
-  async onLoad() {
-    return [];
-  },
-  async onUnload() {},
 });
 
 export default module;

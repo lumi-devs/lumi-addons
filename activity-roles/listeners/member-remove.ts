@@ -1,6 +1,7 @@
-import type {
-  ListenerDefinition,
-  ModuleServices,
+import {
+  type ListenerDefinition,
+  type ModuleServices,
+  withKeyLock,
 } from "@lumi/module-kit";
 import {
   Events,
@@ -18,8 +19,11 @@ export const memberRemoveListener: ListenerDefinition = {
     const guild = member.guild;
     if (!services.modules.isEnabled(guild.id, ModuleName)) return;
     if (member.user.bot) return;
+    const lockKey = `${ModuleName}:reconcile:${guild.id}:${member.id}`;
     try {
-      await clearGranted(services, guild.id, member.id);
+      await withKeyLock(services, lockKey, () =>
+        clearGranted(services, guild.id, member.id),
+      );
     } catch (error) {
       services.observability.logger.warn("activity role member remove failed", {
         guildId: guild.id,

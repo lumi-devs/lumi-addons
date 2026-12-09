@@ -3,7 +3,6 @@ import {
   type CommandDefinition,
   type ModuleServices,
   requireGuild,
-  requireGuildId,
   resolveManageableRole,
   resolveMember,
 } from "@lumi/module-kit";
@@ -33,6 +32,7 @@ import {
   removeUserFromShares,
 } from "../roles.js";
 import {
+  buildAdminListPageCard,
   buildBlacklistPageCard,
   buildCreatePanel,
   buildOwnerPanel,
@@ -46,23 +46,8 @@ async function runList(
   guildId: string,
 ): Promise<void> {
   const roles = await listRoleRecords(services, guildId);
-  if (roles.length === 0) {
-    await interaction.reply(
-      ephemeralCard(makeInfoCard("🎨 Custom Roles", "No custom roles yet.")),
-    );
-    return;
-  }
-  const lines = roles
-    .slice(0, 20)
-    .map(
-      (role) =>
-        `<@&${role.roleId}> — <@${role.ownerId}>${
-          role.shares.length ? ` (+${role.shares.length} shared)` : ""
-        }`,
-    );
-  if (roles.length > 20) lines.push(`*…and ${roles.length - 20} more.*`);
   await interaction.reply(
-    ephemeralCard(makeInfoCard("🎨 Custom Roles", lines.join("\n"))),
+    ephemeralCard(buildAdminListPageCard(roles, 0, interaction.user.id)),
   );
 }
 
@@ -442,18 +427,7 @@ const boosterRoleCommand: CommandDefinition = {
       interaction,
       "Booster roles only work inside a server.",
     );
-    const guildId = requireGuildId(interaction.guildId);
-    if (!guildId) {
-      await interaction.reply(
-        ephemeralCard(
-          makeErrorCard(
-            "Server Only",
-            "Booster roles only work inside a server.",
-          ),
-        ),
-      );
-      return;
-    }
+    const guildId = guild.id;
     if (!services.modules.isEnabled(guildId, ModuleName)) {
       await interaction.reply(
         ephemeralCard(

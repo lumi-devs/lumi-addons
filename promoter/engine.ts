@@ -1,8 +1,9 @@
 import {
   canManageMember,
-  canManageRole,
+  claimCooldown,
   type ModuleServices,
   mapWithConcurrency,
+  resolveManageableRole,
   withCoalescedKeyLock,
   withTryKeyLock,
 } from "@lumi/module-kit";
@@ -11,7 +12,6 @@ import {
   ActivityType,
   type GuildMember,
   type Presence,
-  type Role,
 } from "discord.js";
 import {
   bumpStats,
@@ -51,12 +51,6 @@ export function customStatusText(
     (activity) => activity.type === ActivityType.Custom,
   );
   return custom?.state ?? "";
-}
-
-function manageableRole(member: GuildMember, roleId: string): Role | null {
-  const role = member.guild.roles.cache.get(roleId);
-  if (!role) return null;
-  return canManageRole(member.guild, role).ok ? role : null;
 }
 
 async function postLog(
@@ -158,10 +152,8 @@ async function convergeUnlocked(
       return "holding";
     }
 
-    if (
-      !manageableRole(member, roleId) ||
-      !canManageMember(member.guild, member).ok
-    ) {
+    const roleCheck = await resolveManageableRole(member.guild, roleId);
+    if (!roleCheck.ok || !canManageMember(member.guild, member).ok) {
       return "not-manageable";
     }
     await setGranted(services, guildId, member.id, {
@@ -198,10 +190,8 @@ async function convergeUnlocked(
   if (!granted) return "not-holding";
 
   if (hasRole) {
-    if (
-      !manageableRole(member, roleId) ||
-      !canManageMember(member.guild, member).ok
-    ) {
+    const roleCheck = await resolveManageableRole(member.guild, roleId);
+    if (!roleCheck.ok || !canManageMember(member.guild, member).ok) {
       return "not-manageable";
     }
     try {
@@ -314,10 +304,10 @@ export async function sweepIfDue(
 
   const intervalMs = config.sweepIntervalMinutes * 60_000;
   const dueKey = `${ModuleName}:sweep:${guildId}`;
-  const claimed = await services.locks
-    .setNx(dueKey, String(Date.now()), intervalMs)
-    .catch(() => false);
-  if (!claimed) return false;
+  const claim = await claimCooldown(services, dueKey, intervalMs).catch(
+    () => ({ ok: false, remainingMs: 0, expiresAt: 0 }),
+  );
+  if (!claim.ok) return false;
 
   const locked = await withTryKeyLock(
     services,
@@ -332,8 +322,10 @@ export async function sweepIfDue(
 }
 
 export async function runSweepTask(services: ModuleServices): Promise<void> {
-  for (const guild of services.client.guilds.cache.values()) {
-    if (!services.modules.isEnabled(guild.id, ModuleName)) continue;
+  const guilds = [...services.client.guilds.cache.values()].filter((guild) =>
+    services.modules.isEnabled(guild.id, ModuleName),
+  );
+  await mapWithConcurrency(guilds, 5, async (guild) => {
     try {
       await sweepIfDue(services, guild.id);
     } catch (error) {
@@ -342,5 +334,5 @@ export async function runSweepTask(services: ModuleServices): Promise<void> {
         error,
       });
     }
-  }
+  });
 }

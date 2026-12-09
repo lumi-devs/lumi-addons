@@ -146,7 +146,13 @@ async function invalidateBlockCache(
 ): Promise<void> {
   await services.cache
     ?.delete(blockCacheKey(guildId, roleId))
-    .catch(() => undefined);
+    .catch((error: unknown) => {
+      services.observability.logger.warn("rolementions cache delete failed", {
+        guildId,
+        roleId,
+        error,
+      });
+    });
 }
 
 export async function getBlock(
@@ -158,12 +164,12 @@ export async function getBlock(
     parseBlock(await services.data.custom("blocks", guildId).get(roleId));
 
   if (services.cache) {
-    return (await services.cache.getOrLoad(
+    return services.cache.getOrLoad<BlockRecord>(
       blockCacheKey(guildId, roleId),
       BlockCacheTtlMs,
       load,
       { negativeTtlMs: BlockNegativeTtlMs },
-    )) as BlockRecord | null;
+    );
   }
 
   return load();

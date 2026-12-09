@@ -1,6 +1,7 @@
-import type {
-  ListenerDefinition,
-  ModuleServices,
+import {
+  type ListenerDefinition,
+  type ModuleServices,
+  mapWithConcurrency,
 } from "@lumi/module-kit";
 import { Events, type Message } from "discord.js";
 import {
@@ -55,7 +56,7 @@ export const messageCreateListener: ListenerDefinition = {
       findProtectedRole(config, roleId) !== undefined,
     );
 
-    for (const roleId of protectedMentions) {
+    await mapWithConcurrency(protectedMentions, 5, async (roleId) => {
       await applyBlock(
         services,
         guild,
@@ -69,6 +70,6 @@ export const messageCreateListener: ListenerDefinition = {
           { guildId: guild.id, roleId, error },
         );
       });
-    }
+    });
   },
 };

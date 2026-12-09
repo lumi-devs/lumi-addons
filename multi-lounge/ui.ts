@@ -1,6 +1,15 @@
-import { type CardReply, makeInfoCard } from "@lumi/ui";
-import type { Config, LoungeStats } from "./data.js";
+import {
+  type CardReply,
+  createPaginationRow,
+  formatPageFooter,
+  makeInfoCard,
+  type Row,
+  row,
+} from "@lumi/ui";
+import { type Config, type LoungeStats, ModuleName } from "./data.js";
 import type { BaseOccupancy } from "./lounge.js";
+
+const GroupsPerPage = 5;
 
 function groupBlock(group: BaseOccupancy): string {
   const heading = group.baseExists
@@ -20,7 +29,16 @@ export function statsCard(
   config: Config,
   groups: readonly BaseOccupancy[],
   stats: LoungeStats,
+  userId = "0",
+  page = 0,
 ): CardReply {
+  const totalPages = Math.max(1, Math.ceil(groups.length / GroupsPerPage));
+  const safePage = Math.min(Math.max(0, Math.trunc(page) || 0), totalPages - 1);
+  const slice = groups.slice(
+    safePage * GroupsPerPage,
+    (safePage + 1) * GroupsPerPage,
+  );
+
   const body: string[] = [
     `Busy at **${config.busyThreshold}** users · up to **${config.maxExtras}** extras per base · **${config.creationCooldownSeconds}s** creation cooldown`,
   ];
@@ -28,7 +46,7 @@ export function statsCard(
   if (groups.length === 0) {
     body.push("*No base lounges configured.*");
   } else {
-    for (const group of groups) {
+    for (const group of slice) {
       body.push(groupBlock(group));
     }
   }
@@ -37,5 +55,26 @@ export function statsCard(
     `-# Created **${stats.creations}** · Removed **${stats.deletions}** · Peak **${stats.peakUsers}** concurrent`,
   );
 
-  return makeInfoCard("Multi Lounge", body);
+  const actionRows: Row[] = [];
+  if (totalPages > 1) {
+    const pagination = createPaginationRow({
+      customIdPrefix: `${ModuleName}:stats:${userId}`,
+      currentPage: safePage,
+      totalPages,
+    });
+    actionRows.push(row(...pagination.components));
+  }
+
+  return makeInfoCard("Multi Lounge", body, {
+    ...(totalPages > 1
+      ? {
+          footer: formatPageFooter(
+            safePage,
+            totalPages,
+            `${groups.length} base lounges`,
+          ),
+        }
+      : {}),
+    ...(actionRows.length > 0 ? { actionRows } : {}),
+  });
 }

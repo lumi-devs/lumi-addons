@@ -43,7 +43,7 @@ Install and enable **Multi Lounge**, then open the module settings and configure
 | Creation Cooldown | 10s | Minimum gap between creations for one base. |
 
 A typical setup uses a single empty base channel such as `Lounge`. When it fills
-to the threshold, a `Lounge 2` is created; when extra lounges empty, they are
+to the threshold, a `Lounge 1` is created; when extra lounges empty, they are
 removed.
 
 ## Command
@@ -58,8 +58,7 @@ plus lifetime created, removed, and peak-concurrent counters.
   needs the category and base channel to be visible to the bot; **Move Members**
   lets it move a joiner into the newly created lounge. If the move fails, the
   unused clone is deleted instead of being kept empty.
-- `/lounge stats` requires the `mod.*` permit and Discord's **Manage Server**
-  permission. Errors and denials are ephemeral.
+- `/lounge stats` requires the `mod.*` permit. Errors and denials are ephemeral.
 - The bot's gateway configuration must include voice state events; the host
   enables this by default.
 

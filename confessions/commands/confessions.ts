@@ -20,6 +20,7 @@ import {
   type ConfessionRecord,
   deleteConfessionRecords,
   getConfession,
+  getLatestConfession,
   listRecentConfessions,
   unbanAuthor,
 } from "../data.js";
@@ -151,7 +152,6 @@ export const confessionsCommand: CommandDefinition = {
   data: new SlashCommandBuilder()
     .setName("confessions")
     .setDescription("Moderate anonymous confessions without revealing authors.")
-    .setDMPermission(false)
     .addSubcommand((sub) =>
       sub
         .setName("ban")
@@ -343,9 +343,9 @@ export const confessionsCommand: CommandDefinition = {
         number,
         record.index.messageId,
       );
-      const newest = (
-        await listRecentConfessions(services, guildId).catch(() => [])
-      )[0];
+      const newest = await getLatestConfession(services, guildId).catch(
+        () => null,
+      );
       if (newest) {
         await setConfessButton(
           services,

@@ -1,3 +1,4 @@
+import { hasPermit } from "@lumi/addon-kit";
 import type {
   ListenerDefinition,
   ModuleServices,
@@ -47,7 +48,17 @@ export const statsPaginationListener: ListenerDefinition = {
     if (action !== "prev" && action !== "next") return;
 
     const guildId = interaction.guildId;
-    if (!guildId) return;
+    if (!guildId) {
+      await interaction.reply(
+        ephemeralCard(
+          makeErrorCard(
+            "Server Only",
+            "Role Mentions stats only work inside a server.",
+          ),
+        ),
+      );
+      return;
+    }
     if (!services.modules.isEnabled(guildId, ModuleName)) {
       await interaction.reply(
         ephemeralCard(
@@ -60,11 +71,33 @@ export const statsPaginationListener: ListenerDefinition = {
       return;
     }
 
+    if (
+      !(await hasPermit(services, interaction, "admin.rolementions")) &&
+      !(await hasPermit(services, interaction, "mod.rolementions"))
+    ) {
+      await interaction.reply(
+        ephemeralCard(
+          makeErrorCard(
+            "Moderator Only",
+            "You need the `mod.rolementions` permit to view role mention analytics.",
+          ),
+        ),
+      );
+      return;
+    }
+
     const guild =
       interaction.guild ??
       services.client.guilds.cache.get(guildId) ??
       null;
-    if (!guild) return;
+    if (!guild) {
+      await interaction.reply(
+        ephemeralCard(
+          makeErrorCard("Stats Failed", "Server is no longer available."),
+        ),
+      );
+      return;
+    }
 
     const parsed = Number.parseInt(pageRaw ?? "0", 10);
     const page = Number.isFinite(parsed) ? parsed : 0;
@@ -79,13 +112,15 @@ export const statsPaginationListener: ListenerDefinition = {
           0,
         );
         await interaction.editReply(
-          buildTopStatsCard({
-            guildName: guild.name,
-            userId,
-            page,
-            entries,
-            totalMentions,
-          }),
+          ephemeralCard(
+            buildTopStatsCard({
+              guildName: guild.name,
+              userId,
+              page,
+              entries,
+              totalMentions,
+            }),
+          ),
         );
         return;
       }
@@ -94,9 +129,11 @@ export const statsPaginationListener: ListenerDefinition = {
         const roleId = rest[0];
         if (!roleId) {
           await interaction.editReply(
-            makeErrorCard(
-              "Stats Failed",
-              "That role view is no longer available.",
+            ephemeralCard(
+              makeErrorCard(
+                "Stats Failed",
+                "That role view is no longer available.",
+              ),
             ),
           );
           return;
@@ -108,22 +145,26 @@ export const statsPaginationListener: ListenerDefinition = {
           roleId,
         );
         await interaction.editReply(
-          buildRoleStatsCard({
-            guildName: guild.name,
-            userId,
-            page,
-            roleId,
-            roleName: role?.name ?? null,
-            entries,
-          }),
+          ephemeralCard(
+            buildRoleStatsCard({
+              guildName: guild.name,
+              userId,
+              page,
+              roleId,
+              roleName: role?.name ?? null,
+              entries,
+            }),
+          ),
         );
         return;
       }
 
       await interaction.editReply(
-        makeErrorCard(
-          "Stats Failed",
-          "That stats view is not supported.",
+        ephemeralCard(
+          makeErrorCard(
+            "Stats Failed",
+            "That stats view is not supported.",
+          ),
         ),
       );
     } catch (error) {
@@ -133,9 +174,11 @@ export const statsPaginationListener: ListenerDefinition = {
       );
       await interaction
         .editReply(
-          makeErrorCard(
-            "Stats Failed",
-            "Could not load the requested page.",
+          ephemeralCard(
+            makeErrorCard(
+              "Stats Failed",
+              "Could not load the requested page.",
+            ),
           ),
         )
         .catch(() => undefined);

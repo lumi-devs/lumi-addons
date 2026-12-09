@@ -2,7 +2,7 @@ import type {
   ListenerDefinition,
   ModuleServices,
 } from "@lumi/module-kit";
-import { cardMessage, ephemeralCard, makeErrorCard } from "@lumi/ui";
+import { ephemeralCard, makeErrorCard } from "@lumi/ui";
 import type { ButtonInteraction, Interaction } from "discord.js";
 import { getEntries, getState, ModuleName } from "../data.js";
 import { listCard } from "../ui.js";
@@ -13,7 +13,19 @@ export const interactionsListener: ListenerDefinition = {
     if (!interaction.isButton()) return;
     if (!interaction.customId.startsWith(`${ModuleName}:list:`)) return;
     if (!interaction.inCachedGuild()) return;
-    if (!services.modules.isEnabled(interaction.guildId, ModuleName)) return;
+    if (!services.modules.isEnabled(interaction.guildId, ModuleName)) {
+      await interaction
+        .reply(
+          ephemeralCard(
+            makeErrorCard(
+              "Module Disabled",
+              "Status Rotator is disabled in this server.",
+            ),
+          ),
+        )
+        .catch(() => undefined);
+      return;
+    }
     await handleListButton(interaction, services);
   },
 };
@@ -51,7 +63,7 @@ async function handleListButton(
 
   await interaction
     .update(
-      cardMessage(
+      ephemeralCard(
         listCard({
           entries,
           state,

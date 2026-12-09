@@ -1,4 +1,4 @@
-import { defineAddon, deleteUserData } from "@lumi/addon-kit";
+import { defineAddon, deleteGuildUserData } from "@lumi/addon-kit";
 import type { ModuleDefinition } from "@lumi/module-kit";
 import { dragmeCommand } from "./commands/dragme.js";
 import { ConfigSchema } from "./config.js";
@@ -68,17 +68,13 @@ const dragmeModule: ModuleDefinition = defineAddon({
         after = next;
       }
 
-      deleted += (await deleteUserData(services, userId)).deleted;
+      deleted += (await deleteGuildUserData(services, guildId, userId)).deleted;
       return { deleted };
     },
   },
   commands: [dragmeCommand],
   listeners: [interactionsListener],
   tasks: [expireSweepTask],
-  async onLoad() {
-    return [];
-  },
-  async onUnload() {},
 });
 
 export default dragmeModule;

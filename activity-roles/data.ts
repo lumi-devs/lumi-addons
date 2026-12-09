@@ -13,7 +13,7 @@ const GrantedPrefix = "granted:";
 const RuleCacheTtlMs = 30_000;
 const GrantedCacheTtlMs = 30_000;
 const GrantedNegativeTtlMs = 30_000;
-const RuleQueryLimit = 5_000;
+const RulePageLimit = 1_000;
 const GrantedPageLimit = 1_000;
 
 const ActivityRuleSchema = z.object({
@@ -42,7 +42,12 @@ export async function invalidateRuleCache(
   services: ModuleServices,
   guildId: string,
 ): Promise<void> {
-  await services.cache?.delete(rulesCacheKey(guildId)).catch(() => undefined);
+  await services.cache?.delete(rulesCacheKey(guildId)).catch((error) => {
+    services.observability.logger.warn("activity role cache delete failed", {
+      guildId,
+      error: error instanceof Error ? error.message : String(error),
+    });
+  });
 }
 
 export async function invalidateGrantedCache(
@@ -52,7 +57,13 @@ export async function invalidateGrantedCache(
 ): Promise<void> {
   await services.cache
     ?.delete(grantedCacheKey(guildId, userId))
-    .catch(() => undefined);
+    .catch((error) => {
+      services.observability.logger.warn("activity role cache delete failed", {
+        guildId,
+        userId,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    });
 }
 
 function ruleKey(type: ActivityTypeName, match: string): string {
@@ -63,15 +74,25 @@ async function loadRules(
   services: ModuleServices,
   guildId: string,
 ): Promise<ActivityRule[]> {
-  const page = await services.data.guild(guildId).list<unknown>({
-    prefix: RulePrefix,
-    limit: RuleQueryLimit,
-  });
+  const scope = services.data.guild(guildId);
   const rules: ActivityRule[] = [];
-  for (const row of page.rows) {
-    const parsed = ActivityRuleSchema.safeParse(row.value);
-    if (parsed.success) rules.push(parsed.data);
+  let after: string | undefined;
+
+  for (;;) {
+    const page = await scope.list<unknown>({
+      prefix: RulePrefix,
+      limit: RulePageLimit,
+      ...(after !== undefined ? { after } : {}),
+    });
+    for (const row of page.rows) {
+      const parsed = ActivityRuleSchema.safeParse(row.value);
+      if (parsed.success) rules.push(parsed.data);
+    }
+    const next = page.rows.at(-1)?.id;
+    if (!page.hasMore || next === undefined) break;
+    after = next;
   }
+
   rules.sort(
     (left, right) =>
       left.type.localeCompare(right.type) ||
@@ -133,7 +154,17 @@ async function loadGranted(
   if (raw === null) return null;
   const parsed = GrantedSchema.safeParse(raw);
   if (!parsed.success) {
-    await scope.delete(key).catch(() => false);
+    await scope.delete(key).catch((error) => {
+      services.observability.logger.warn(
+        "activity role invalid granted delete failed",
+        {
+          guildId,
+          userId,
+          error: error instanceof Error ? error.message : String(error),
+        },
+      );
+      return false;
+    });
     return null;
   }
   const unique = [...new Set(parsed.data.roleIds)];

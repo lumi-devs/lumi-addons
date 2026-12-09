@@ -38,10 +38,6 @@ const activityRolesModule: ModuleDefinition = defineAddon({
     rulesListListener,
   ],
   tasks: [sweepTask],
-  async onLoad() {
-    return [];
-  },
-  async onUnload() {},
 });
 
 export default activityRolesModule;

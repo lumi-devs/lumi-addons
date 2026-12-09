@@ -50,10 +50,6 @@ const confessionsModule: ModuleDefinition = defineModule({
   commands: [confessCommand, confessionsCommand],
   listeners: [interactionListener],
   tasks: [],
-  async onLoad() {
-    return [];
-  },
-  async onUnload() {},
 });
 
 export default confessionsModule;

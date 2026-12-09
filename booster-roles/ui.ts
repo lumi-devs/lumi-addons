@@ -38,6 +38,7 @@ export interface ShareOption {
 }
 
 const BlacklistPageSize = 10;
+const AdminListPageSize = 15;
 
 export function buildCreatePanel(
   userId: string,
@@ -314,6 +315,46 @@ export function buildBlacklistPageCard(
 
   return makeCard(undefined, "🚫 Blacklist", lines, {
     footer: `${records.length} blocked member(s)`,
+    actionRows,
+  });
+}
+
+export function buildAdminListPageCard(
+  records: RoleRecord[],
+  requestedPage: number,
+  adminId: string,
+): CardReply {
+  if (records.length === 0) {
+    return makeEmptyCard("🎨 Custom Roles", "No custom roles yet.");
+  }
+
+  const totalPages = Math.max(1, Math.ceil(records.length / AdminListPageSize));
+  const page = Math.min(
+    Math.max(0, Math.trunc(requestedPage) || 0),
+    totalPages - 1,
+  );
+  const lines = records
+    .slice(page * AdminListPageSize, (page + 1) * AdminListPageSize)
+    .map(
+      (role) =>
+        `<@&${role.roleId}> — <@${role.ownerId}>${
+          role.shares.length ? ` (+${role.shares.length} shared)` : ""
+        }`,
+    );
+
+  const actionRows =
+    totalPages > 1
+      ? [
+          createPaginationRow({
+            customIdPrefix: Ids.adminListPage(adminId),
+            currentPage: page,
+            totalPages,
+          }),
+        ]
+      : [];
+
+  return makeCard(undefined, "🎨 Custom Roles", lines, {
+    footer: `${records.length} custom role(s)`,
     actionRows,
   });
 }

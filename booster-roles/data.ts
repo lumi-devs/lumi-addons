@@ -8,7 +8,7 @@ const RoleListPrefix = `${RoleKey}:`;
 const BlacklistListPrefix = `${BlacklistKey}:`;
 const RoleCacheTtlMs = 30_000;
 const NegativeOwnerCacheTtlMs = 15_000;
-const ListLimit = 5_000;
+const ListPageLimit = 1_000;
 
 const RoleRecordSchema = z.object({
   roleId: z.string(),
@@ -212,15 +212,23 @@ export async function listRoleRecords(
   services: ModuleServices,
   guildId: string,
 ): Promise<RoleRecord[]> {
-  const page = await services.data.guild(guildId).list<unknown>({
-    prefix: RoleListPrefix,
-    limit: ListLimit,
-  });
-
+  const scope = services.data.guild(guildId);
   const records: RoleRecord[] = [];
-  for (const row of page.rows) {
-    const parsed = RoleRecordSchema.safeParse(row.value);
-    if (parsed.success) records.push(parsed.data);
+  let after: string | undefined;
+
+  for (;;) {
+    const page = await scope.list<unknown>({
+      prefix: RoleListPrefix,
+      limit: ListPageLimit,
+      ...(after !== undefined ? { after } : {}),
+    });
+    for (const row of page.rows) {
+      const parsed = RoleRecordSchema.safeParse(row.value);
+      if (parsed.success) records.push(parsed.data);
+    }
+    const next = page.rows.at(-1)?.id;
+    if (!page.hasMore || next === undefined) break;
+    after = next;
   }
   return records;
 }
@@ -368,19 +376,28 @@ export async function listBlacklist(
   services: ModuleServices,
   guildId: string,
 ): Promise<ListedBlacklistRecord[]> {
-  const page = await services.data.guild(guildId).list<unknown>({
-    prefix: BlacklistListPrefix,
-    limit: ListLimit,
-  });
+  const scope = services.data.guild(guildId);
   const records: ListedBlacklistRecord[] = [];
-  for (const row of page.rows) {
-    const parsed = BlacklistRecordSchema.safeParse(row.value);
-    if (parsed.success) {
-      records.push({
-        userId: row.key.slice(BlacklistListPrefix.length),
-        record: parsed.data,
-      });
+  let after: string | undefined;
+
+  for (;;) {
+    const page = await scope.list<unknown>({
+      prefix: BlacklistListPrefix,
+      limit: ListPageLimit,
+      ...(after !== undefined ? { after } : {}),
+    });
+    for (const row of page.rows) {
+      const parsed = BlacklistRecordSchema.safeParse(row.value);
+      if (parsed.success) {
+        records.push({
+          userId: row.key.slice(BlacklistListPrefix.length),
+          record: parsed.data,
+        });
+      }
     }
+    const next = page.rows.at(-1)?.id;
+    if (!page.hasMore || next === undefined) break;
+    after = next;
   }
   return records;
 }

@@ -66,7 +66,7 @@ Add-ons target `apiVersion: 3`. The bot refuses a version 2 manifest.
 
 1. Scaffold a new addon:
    ```bash
-   nix develop --command bun run create <addon-name> --category <Category>
+   nix develop --command bun run create <addon-name> --category=<Category>
    ```
 2. Keep each addon flat and self-contained:
    - `manifest.json` `name` must match the directory name.

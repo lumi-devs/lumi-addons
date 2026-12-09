@@ -124,7 +124,6 @@ describe("isReplyPath", () => {
 });
 
 describe("nextReplyPath logic (simulated)", () => {
-  // We test the pure logic: path = `${base}.${index}`
   it("generates correct path for top-level reply", () => {
     const base = "5";
     const index = 1;
@@ -156,8 +155,6 @@ describe("nextReplyPath logic (simulated)", () => {
 });
 
 describe("salt rotation behavior (conceptual)", () => {
-  // The getSalt function uses a lock to ensure only one salt is generated per guild
-  // We test the conceptual properties here
   it("hashAuthor with same salt produces same hash", () => {
     const salt = "fixed-salt-for-testing";
     const userId = "user123";

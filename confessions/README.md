@@ -92,8 +92,8 @@ Configure the addon in `/lumi` -> **Modules** -> **Confessions**.
 | Cooldown (minutes) | 5 | Minimum gap between confessions from one author. `0` disables it. |
 
 The bot needs **View Channel**, **Send Messages**, and **Embed Links** in the
-confession channel. Uploaded images are rendered straight from Discord's
-attachment URL, so the bot never re-uploads them. Reports need **Send Messages**
+confession channel. Uploaded images are fetched and re-attached to the
+confession or reply message so they remain available. Reports need **Send Messages**
 and **Embed Links** in the configured report log channel, and moderator audits
 need the same in the moderation log channel. For auto-threads it also needs
 **Create Public Threads** and **Send Messages in Threads**. Deleting confessions

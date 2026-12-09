@@ -1,6 +1,7 @@
-import type {
-  ListenerDefinition,
-  ModuleServices,
+import {
+  isSnowflake,
+  type ListenerDefinition,
+  type ModuleServices,
 } from "@lumi/module-kit";
 import { ephemeralCard, makeErrorCard } from "@lumi/ui";
 import {
@@ -39,9 +40,11 @@ async function handleButton(
   interaction: ButtonInteraction<"cached">,
   services: ModuleServices,
 ): Promise<void> {
-  const [prefix, action, requesterId, requestId] =
-    interaction.customId.split(":");
+  const parts = interaction.customId.split(":");
+  if (parts.length !== 4) return;
+  const [prefix, action, requesterId, requestId] = parts;
   if (prefix !== ModuleName || !requesterId || !requestId) return;
+  if (!isSnowflake(requesterId)) return;
   if (action !== "accept" && action !== "decline" && action !== "cancel") {
     return;
   }
@@ -109,17 +112,22 @@ async function handleButton(
     (channel.type !== ChannelType.GuildVoice &&
       channel.type !== ChannelType.GuildStageVoice)
   ) {
-    await claimPendingRequest(services, guild.id, requesterId, requestId);
+    const claimed = await claimPendingRequest(
+      services,
+      guild.id,
+      requesterId,
+      requestId,
+    );
     await replyError(
       interaction,
       "Channel Gone",
       "The destination voice channel no longer exists.",
     );
+    if (claimed) await editRequestCard(services, claimed, failedCard(claimed));
     return;
   }
 
   if (channel.userLimit > 0 && channel.members.size >= channel.userLimit) {
-    await claimPendingRequest(services, guild.id, requesterId, requestId);
     await replyError(
       interaction,
       "Channel Full",
