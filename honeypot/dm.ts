@@ -15,6 +15,7 @@ export interface DirectMessageContext {
 export interface StaffWarningContext {
   guildName: string;
   channelName: string;
+  messageStatus: string;
   messageUrl: string | null;
 }
 

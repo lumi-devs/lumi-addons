@@ -116,6 +116,14 @@ function staffMessageDetail(
   return deleted === false ? "Delete failed" : "Message deleted";
 }
 
+function staffMessageStatus(
+  deleted: boolean | null,
+  config: HoneypotConfig,
+): string {
+  if (!config.deleteMessage) return "Left in place";
+  return deleted === false ? "Could not be removed" : "Removed from the channel";
+}
+
 function catchRecord(
   message: Message<true>,
   trapChannelId: string,
@@ -251,6 +259,7 @@ export const messageCreateListener: ListenerDefinition = {
             ? sendStaffWarning(services, member, {
                 guildName: message.guild.name,
                 channelName: message.channel.name,
+                messageStatus: staffMessageStatus(deleted, config),
                 messageUrl: message.url,
               })
             : false,

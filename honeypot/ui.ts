@@ -38,6 +38,7 @@ export interface DirectMessageInput {
 export interface StaffWarningInput {
   guildName: string;
   channelName: string;
+  messageStatus: string;
   messageUrl: string | null;
 }
 
@@ -298,7 +299,7 @@ export function staffWarningCard(input: StaffWarningInput): CardReply {
             "### **What happened**",
             `**__Server__**: ${input.guildName}`,
             `**__Channel__**: #${input.channelName}`,
-            "**__Message__**: Removed from the channel",
+            `**__Message__**: ${input.messageStatus}`,
           ),
         ],
       },
