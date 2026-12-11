@@ -7,10 +7,7 @@ import {
   resolveMember,
   withKeyLock,
 } from "@lumi/module-kit";
-import {
-  cardCreateOptions,
-  makeInfoCard,
-} from "@lumi/ui";
+import { cardCreateOptions } from "@lumi/ui";
 import type { Guild, GuildMember, Role } from "discord.js";
 import type { Config } from "./config.js";
 import {
@@ -27,7 +24,18 @@ import {
   removeSharedRole,
   setRoleRecord,
 } from "./data.js";
-import { colorToHex, parseHexColor, validateRoleName } from "./validation.js";
+import {
+  buildGraceLogCard,
+  buildGraceNoticeCard,
+  buildGraceStartedCard,
+  buildRoleRemovalCard,
+} from "./ui.js";
+import {
+  colorToHex,
+  parseHexColor,
+  supportsRoleGradients,
+  validateRoleName,
+} from "./validation.js";
 
 export function withRoleLock<T>(
   services: ModuleServices,
@@ -308,19 +316,40 @@ export async function recolorBoosterRole(
   guild: Guild,
   role: Role,
   rawColor: string,
+  rawSecondary?: string,
 ): Promise<string | null> {
   const color = parseHexColor(rawColor);
   if (color === null) {
     return "That's not a valid hex colour. Try something like `#5865F2`.";
   }
 
+  let secondary: number | null = null;
+  const secondaryInput = rawSecondary?.trim() ?? "";
+  if (secondaryInput.length > 0) {
+    if (!supportsRoleGradients(guild)) {
+      return "This server doesn't support gradient role colours yet. Use a single primary colour.";
+    }
+    const parsed = parseHexColor(secondaryInput);
+    if (parsed === null) {
+      return "The secondary colour isn't valid. Use a hex value like `#00FF00`, or leave it blank.";
+    }
+    if (parsed === color) {
+      return "Pick a different secondary colour, or leave it blank for a solid colour.";
+    }
+    secondary = parsed;
+  }
+
   const check = canManageRole(guild, role);
   if (!check.ok) return check.reason ?? "I couldn't recolor the role.";
 
+  const description =
+    secondary === null
+      ? `Booster role recolour to ${colorToHex(color)}`
+      : `Booster role gradient ${colorToHex(color)} → ${colorToHex(secondary)}`;
   const edited = await role
     .edit({
-      color,
-      reason: `Booster role recolour to ${colorToHex(color)}`,
+      colors: { primaryColor: color, secondaryColor: secondary },
+      reason: description,
     })
     .then(() => true)
     .catch(() => false);
@@ -542,12 +571,69 @@ async function logRoleRemoval(
     .catch(() => null);
   if (!channel?.isSendable()) return;
 
-  const card = makeInfoCard("🗑️ Booster Role Removed", [
-    `**Owner** <@${record.ownerId}>`,
-    `**Role** ${roleName}`,
-    `**Reason** ${reason}`,
-  ]);
+  const card = buildRoleRemovalCard(record.ownerId, roleName, reason);
   await channel.send(cardCreateOptions(card)).catch(() => undefined);
+}
+
+async function notifyGraceStarted(
+  services: ModuleServices,
+  config: Config,
+  guildId: string,
+  ownerId: string,
+  owner: GuildMember | null,
+  roleName: string,
+  graceUntil: number,
+): Promise<void> {
+  let dmSent = false;
+  if (owner) {
+    dmSent = await owner
+      .send(cardCreateOptions(buildGraceStartedCard(roleName, graceUntil)))
+      .then(
+        () => true,
+        (error) => {
+          services.observability.logger.debug(
+            "booster role grace DM failed",
+            { guildId, userId: ownerId, error },
+          );
+          return false;
+        },
+      );
+  }
+
+  if (config.logChannelId) {
+    const channel = await services.client.channels
+      .fetch(config.logChannelId)
+      .catch(() => null);
+    if (channel?.isSendable()) {
+      await channel
+        .send(
+          cardCreateOptions(
+            buildGraceLogCard(ownerId, roleName, graceUntil, dmSent),
+          ),
+        )
+        .catch(() => undefined);
+    }
+  }
+
+  if (
+    dmSent ||
+    !owner ||
+    !config.graceNoticeChannelId ||
+    config.graceNoticeChannelId === config.logChannelId
+  ) {
+    return;
+  }
+
+  const noticeChannel = await services.client.channels
+    .fetch(config.graceNoticeChannelId)
+    .catch(() => null);
+  if (!noticeChannel?.isSendable()) return;
+  const notice = cardCreateOptions(
+    buildGraceNoticeCard(ownerId, roleName, graceUntil),
+  );
+  await noticeChannel
+    .send({ ...notice, allowedMentions: { users: [ownerId] } })
+    .catch(() => undefined);
 }
 
 export async function deleteBoosterRoleUnlocked(
@@ -719,4 +805,18 @@ export async function reconcileBoosterRoleUnlocked(
 
   fresh.graceUntil = Date.now() + config.graceHours * 3_600_000;
   await setRoleRecord(services, guild.id, fresh);
+  await notifyGraceStarted(
+    services,
+    config,
+    guild.id,
+    fresh.ownerId,
+    owner,
+    role.name,
+    fresh.graceUntil,
+  ).catch((error) => {
+    services.observability.logger.warn(
+      "booster role grace notification failed",
+      { guildId: guild.id, roleId: fresh.roleId, error },
+    );
+  });
 }

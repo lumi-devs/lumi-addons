@@ -9,7 +9,6 @@ import {
 import {
   ephemeralCard,
   makeErrorCard,
-  makeInfoCard,
   makeSuccessCard,
 } from "@lumi/ui";
 import type { ChatInputCommandInteraction, Guild } from "discord.js";
@@ -36,7 +35,9 @@ import {
   buildBlacklistPageCard,
   buildCreatePanel,
   buildOwnerPanel,
+  buildRoleInfoCard,
   buildSharedPanel,
+  buildStatsCard,
   type SharedRoleView,
 } from "../ui.js";
 
@@ -66,22 +67,8 @@ async function runInfo(
     );
     return;
   }
-  const lines = [
-    `**Owner:** <@${record.ownerId}>`,
-    `**Role:** <@&${record.roleId}>`,
-    `**Created:** <t:${Math.floor(record.createdAt / 1000)}:R>`,
-    `**Shared with:** ${
-      record.shares.length
-        ? record.shares.map((id) => `<@${id}>`).join(", ")
-        : "*no one*"
-    }`,
-    ...(record.graceUntil !== null
-      ? [`**Grace ends:** <t:${Math.floor(record.graceUntil / 1000)}:R>`]
-      : []),
-  ];
-  await interaction.reply(
-    ephemeralCard(makeInfoCard("🎨 Custom Role", lines.join("\n"))),
-  );
+  const role = interaction.guild?.roles.cache.get(record.roleId) ?? null;
+  await interaction.reply(ephemeralCard(buildRoleInfoCard(record, role)));
 }
 
 async function runStats(
@@ -102,13 +89,14 @@ async function runStats(
 
   await interaction.reply(
     ephemeralCard(
-      makeInfoCard("📊 Booster Roles", [
-        `**Custom roles** ${roles.length}`,
-        `**Active shares** ${shares} (${uniqueShares} unique member(s))`,
-        `**In grace period** ${grace}`,
-        `**Grace expired** ${expired}`,
-        `**Blacklisted** ${blacklist.length}`,
-      ]),
+      buildStatsCard({
+        roles: roles.length,
+        shares,
+        uniqueShares,
+        grace,
+        expired,
+        blacklisted: blacklist.length,
+      }),
     ),
   );
 }

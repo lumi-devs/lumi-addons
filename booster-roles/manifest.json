@@ -41,7 +41,19 @@
       "key": "logChannelId",
       "label": "Moderation Log",
       "type": "channel",
-      "description": "Optional channel for role deletion and cleanup entries",
+      "description": "Optional channel for role deletion, cleanup, and grace period entries",
+      "channelTypes": [
+        0,
+        5
+      ],
+      "category": "Channels",
+      "default": null
+    },
+    {
+      "key": "graceNoticeChannelId",
+      "label": "Grace Notice Channel",
+      "type": "channel",
+      "description": "Optional public channel used when the owner's DMs are closed. The owner is mentioned in the grace notice.",
       "channelTypes": [
         0,
         5

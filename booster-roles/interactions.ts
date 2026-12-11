@@ -51,9 +51,11 @@ import {
   buildNameModal,
   buildOwnerPanel,
   buildSharedPanel,
+  buildShowcaseCard,
   type SharedRoleView,
   type ShareOption,
 } from "./ui.js";
+import { colorToHex, supportsRoleGradients } from "./validation.js";
 
 async function deferEphemeral(interaction: Interaction): Promise<void> {
   if (!interaction.isRepliable() || interaction.deferred || interaction.replied) {
@@ -87,10 +89,7 @@ async function announceCreation(
     .catch(() => null);
   if (!channel?.isSendable()) return;
 
-  const card = makeInfoCard("✨ New Booster Role", [
-    `<@${member.id}> just created <@&${role.id}>.`,
-    "Boost the server to create your own custom role.",
-  ]);
+  const card = buildShowcaseCard(member.id, role);
   await channel.send(cardCreateOptions(card)).catch(() => undefined);
 }
 
@@ -210,10 +209,15 @@ async function handleColorModal(
   if (!context) return;
   const { owned, guild } = context;
 
+  const primary = interaction.fields.getTextInputValue("primary");
+  const secondary = interaction.fields.fields.has("secondary")
+    ? interaction.fields.getTextInputValue("secondary")
+    : "";
   const error = await recolorBoosterRole(
     guild,
     owned.role,
-    interaction.fields.getTextInputValue("color"),
+    primary,
+    secondary,
   );
   if (error) {
     await interaction.editReply(
@@ -571,11 +575,19 @@ export async function handleBoosterRoleInteraction(
           );
           return;
         }
+        const colors = owned.role.colors;
         await interaction.showModal(
-          buildColorModal(
-            Ids.modalColor(interaction.user.id),
-            owned.role.color === 0 ? undefined : owned.role.hexColor,
-          ),
+          buildColorModal(Ids.modalColor(interaction.user.id), {
+            primary:
+              colors.primaryColor === 0
+                ? undefined
+                : colorToHex(colors.primaryColor),
+            secondary:
+              colors.secondaryColor === null || colors.secondaryColor === 0
+                ? undefined
+                : colorToHex(colors.secondaryColor),
+            allowGradient: supportsRoleGradients(owned.role.guild),
+          }),
         );
         return;
       }
@@ -620,7 +632,11 @@ export async function handleBoosterRoleInteraction(
         }
         await interaction.editReply(
           ephemeralCard(
-            buildDeleteConfirmPanel(interaction.user.id, owned.role),
+            buildDeleteConfirmPanel(
+              interaction.user.id,
+              owned.role,
+              owned.record.shares.length,
+            ),
           ),
         );
         return;

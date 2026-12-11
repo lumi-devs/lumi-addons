@@ -11,6 +11,7 @@ export const ConfigSchema = z.object({
   anchorRoleId: z.string().nullable().default(null),
   showcaseChannelId: z.string().nullable().default(null),
   logChannelId: z.string().nullable().default(null),
+  graceNoticeChannelId: z.string().nullable().default(null),
   maxShares: z.number().int().min(0).max(25).default(3),
   graceHours: z.number().int().min(0).max(720).default(24),
   maxNameLength: z.number().int().min(2).max(100).default(32),

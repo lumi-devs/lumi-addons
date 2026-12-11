@@ -47,3 +47,11 @@ export function parseHexColor(raw: string): number | null {
 export function colorToHex(color: number): string {
   return `#${(color & 0xffffff).toString(16).padStart(6, "0").toUpperCase()}`;
 }
+
+export const GradientGuildFeature = "ENHANCED_ROLE_COLORS";
+
+export function supportsRoleGradients(guild: {
+  readonly features: readonly string[];
+}): boolean {
+  return guild.features.includes(GradientGuildFeature);
+}
