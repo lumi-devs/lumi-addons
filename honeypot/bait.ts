@@ -5,6 +5,12 @@ import {
   withKeyLock,
 } from "@lumi/module-kit";
 import {
+  type CardReply,
+  cardCreateOptions,
+  cardMessage,
+  makeWarningCard,
+} from "@lumi/ui";
+import {
   ChannelType,
   type Guild,
   type Message,
@@ -24,6 +30,7 @@ import { readStats } from "./stats.js";
 const BaitRecordSchema = z.object({
   messageId: z.string().min(1),
   at: z.number().finite(),
+  text: z.string().optional(),
 });
 
 export type BaitRecord = z.infer<typeof BaitRecordSchema>;
@@ -45,6 +52,14 @@ export function renderBait(config: HoneypotConfig, caught: number): string {
   );
 }
 
+/**
+ * The bait is a Components V2 card so it cannot be mistaken for a plain
+ * message. The configured text stays the body, with no added title.
+ */
+export function baitCard(content: string): CardReply {
+  return makeWarningCard("", content);
+}
+
 export async function readBait(
   services: ModuleServices,
   guildId: string,
@@ -62,10 +77,11 @@ async function writeBait(
   guildId: string,
   channelId: string,
   messageId: string,
+  text: string,
 ): Promise<void> {
   await services.data
     .guild(guildId)
-    .set(baitKey(channelId), { messageId, at: Date.now() });
+    .set(baitKey(channelId), { messageId, at: Date.now(), text });
 }
 
 export async function clearBait(
@@ -123,17 +139,30 @@ export async function ensureBaitForChannel(
         .fetch(record.messageId)
         .catch(() => null);
       if (existing) {
-        if (existing.content !== content) {
-          await existing.edit({ content }).catch(() => undefined);
+        if (record.text === content) return;
+        const edited = await existing
+          .edit(cardMessage(baitCard(content)))
+          .then(() => true, () => false);
+        if (edited) {
+          await writeBait(
+            services,
+            guildId,
+            channelId,
+            existing.id,
+            content,
+          );
+          return;
         }
-        return;
+        await existing.delete().catch(() => undefined);
       }
     }
 
     const sent = await channel
-      .send({ content, allowedMentions: { parse: [] } })
+      .send(cardCreateOptions(baitCard(content)))
       .catch(() => null);
-    if (sent) await writeBait(services, guildId, channelId, sent.id);
+    if (sent) {
+      await writeBait(services, guildId, channelId, sent.id, content);
+    }
   });
 }
 
@@ -243,12 +272,12 @@ export async function repostDeletedBait(
   const record = await readBait(services, message.guildId, message.channelId);
   const botId = services.client.user?.id;
   const fromRecord = record?.messageId === message.id;
-  const fromBot = botId !== undefined && botId !== null && message.author?.id === botId;
+  const fromBot =
+    record === null && botId !== undefined && message.author?.id === botId;
   if (!fromRecord && !fromBot) return;
 
   const stats = await readStats(services, message.guildId);
   const content = renderBait(config, stats.caught);
-  if (!fromRecord && message.content !== content) return;
 
   await clearBait(services, message.guildId, message.channelId);
   await ensureBaitForChannel(

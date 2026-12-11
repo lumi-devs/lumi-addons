@@ -5,7 +5,7 @@
   "emoji": "🍯",
   "category": "Moderation",
   "description": "Decoy channels that catch compromised accounts and spam bots, with optional automatic punishment and moderation cases.",
-  "version": "1.2.1",
+  "version": "1.3.0",
   "entry": "index.ts",
   "configKey": "honeypot-config",
   "configFields": [
@@ -29,7 +29,7 @@
       "key": "baitMessage",
       "label": "Bait message",
       "type": "string",
-      "description": "Decoy message posted in every trap channel. Use {count} for the live catch counter. If it is deleted, it is posted again within minutes.",
+      "description": "Decoy card posted in every trap channel. Use {count} for the live catch counter. If it is deleted, it is posted again within minutes.",
       "category": "Trap",
       "required": true,
       "default": "⚠️ **This channel is a honeypot.** Do not post here. Any message may be treated as spam and result in moderation.\n-# Messages caught here: **{count}**"

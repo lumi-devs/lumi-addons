@@ -9,7 +9,7 @@ Requires Lumi with add-on API v3 (`apiVersion: 3`).
 ## How it works
 
 - Every real member message in a configured trap channel is checked. Threads created under a trap channel are covered too.
-- The bait message is required. It is posted in every trap channel, updated when you edit the configured text, and reposted if someone deletes it. Use `{count}` anywhere in the text for a live catch counter.
+- The bait message is required. It is posted in every trap channel as a card, updated when you edit the configured text, and reposted if someone deletes it. Use `{count}` anywhere in the text for a live catch counter.
 - Normal bot messages and system messages are ignored. Webhook posts are treated as suspicious: the message is deleted without a member punishment.
 - Staff are never punished. The server owner, bots, members with an exempt role, and members with **Administrator**, **Manage Server**, **Ban Members**, **Kick Members**, **Moderate Members**, or **Manage Messages** are skipped. Their message is still deleted and they get a short DM asking them not to post in the trap. A staff catch still sends an alert so a compromised moderator account is visible.
 - Replies in a thread owned by someone else are ignored, because a shared thread link means the poster never saw the warning. The thread starter is still caught when they create the thread.
@@ -30,7 +30,7 @@ Configure through `/lumi` → **Modules** → **Honeypot**.
 |---|---|---|
 | Trap channels | none | Decoy channels that catch offenders. |
 | Alert channel | none | Where catch alerts are posted and forwarded evidence goes. |
-| Bait message | Honeypot warning | Required. Posted in every trap channel, reposted if deleted. `{count}` is replaced with the catch total. |
+| Bait message | Honeypot warning | Required. Posted as a card in every trap channel, reposted if deleted. `{count}` is replaced with the catch total. |
 | Action | softban | `delete`, `softban`, `timeout`, `kick`, or `ban`. |
 | Timeout duration | 60 | Minutes, up to 40,320 (28 days). Used by `timeout`. |
 | Purge recent messages | 60 | Minutes of the member's history to remove. `0` disables purging. |
