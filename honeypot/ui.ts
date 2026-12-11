@@ -18,7 +18,6 @@ export interface CatchAlert {
   messageUrl: string | null;
   action: HoneypotAction;
   outcome: string;
-  dryRun: boolean;
   webhook: boolean;
   content?: string;
   detail?: string;
@@ -33,6 +32,12 @@ export interface DirectMessageInput {
   channelName: string;
   action: HoneypotAction;
   timeoutMinutes: number;
+  messageUrl: string | null;
+}
+
+export interface StaffWarningInput {
+  guildName: string;
+  channelName: string;
   messageUrl: string | null;
 }
 
@@ -142,7 +147,6 @@ export function statusCard(
               ? channelMention(config.logChannelId)
               : "*None*"
           }`,
-          `**__Mode__**: ${config.dryRun ? "Dry run" : "Live"}`,
         ),
       ],
     },
@@ -197,7 +201,9 @@ export function caughtCard(alert: CatchAlert): CardReply {
     "### **Catch**",
     `**__Member__**: ${member}`,
     `**__Channel__**: ${channel}`,
-    `**__Action__**: ${ActionLabels[alert.action]} · **${alert.outcome}**`,
+    alert.ignored
+      ? `**__Action__**: Not punished · **${alert.ignored}**`
+      : `**__Action__**: ${ActionLabels[alert.action]} · **${alert.outcome}**`,
   ];
   if (alert.messageUrl) {
     catchLines.push(`**__Message__**: [Jump to message](${alert.messageUrl})`);
@@ -211,32 +217,20 @@ export function caughtCard(alert: CatchAlert): CardReply {
 
   const footer = alert.ignored
     ? "Staff members are never punished. Review the account if this was unexpected."
-    : alert.dryRun
-      ? "Dry run. No message was deleted and no member was punished."
-      : alert.outcome === "failed"
-        ? "The catch was recorded. Check the bot permissions and role hierarchy."
-        : "Automatic action from the honeypot.";
+    : alert.outcome === "failed"
+      ? "The catch was recorded. Check the bot permissions and role hierarchy."
+      : "Automatic action from the honeypot.";
   const breadcrumbs = alert.webhook
     ? ["Honeypot", "Webhook"]
     : alert.ignored
       ? ["Honeypot", "Skipped"]
-      : alert.dryRun
-        ? ["Honeypot", "Dry run"]
-        : alert.outcome === "failed"
-          ? ["Honeypot", "Failed"]
-          : ["Honeypot", "Catch"];
+      : alert.outcome === "failed"
+        ? ["Honeypot", "Failed"]
+        : ["Honeypot", "Catch"];
 
   if (alert.ignored) {
     return makeInfoCard(
       mergedTitle("🍯 Honeypot Skipped", "Staff members are never punished"),
-      sections,
-      { breadcrumbs, footer },
-    );
-  }
-
-  if (alert.dryRun) {
-    return makeWarningCard(
-      mergedTitle("🍯 Honeypot Dry Run", "Nothing was deleted or punished"),
       sections,
       { breadcrumbs, footer },
     );
@@ -294,6 +288,38 @@ export function directMessageCard(input: DirectMessageInput): CardReply {
   );
 }
 
+export function staffWarningCard(input: StaffWarningInput): CardReply {
+  return makeWarningCard(
+    mergedTitle("🍯 Honeypot Channel", "Please do not post here"),
+    [
+      {
+        rows: [
+          block(
+            "### **What happened**",
+            `**__Server__**: ${input.guildName}`,
+            `**__Channel__**: #${input.channelName}`,
+            "**__Message__**: Removed from the channel",
+          ),
+        ],
+      },
+      {
+        rows: [
+          block(
+            "### **What now**",
+            "This channel is a honeypot trap, so staff messages are removed too.",
+            "Staff are never punished. Use a normal channel if you need the team.",
+          ),
+        ],
+      },
+    ],
+    {
+      footer: input.messageUrl
+        ? `[Jump to message](${input.messageUrl})`
+        : "Sent automatically by the server's honeypot.",
+    },
+  );
+}
+
 export function testCard(config: HoneypotConfig): CardReply {
   return makeInfoCard(
     mergedTitle("🍯 Honeypot Test Alert", "This is not a real catch"),
@@ -304,7 +330,6 @@ export function testCard(config: HoneypotConfig): CardReply {
             "### **Status**",
             "**__Alert channel__**: Working",
             `**__Action__**: ${ActionLabels[config.action]}`,
-            `**__Mode__**: ${config.dryRun ? "Dry run" : "Live"}`,
             `**__Trap channels__**: ${channelList(config.channelIds)}`,
           ),
         ],

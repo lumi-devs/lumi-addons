@@ -14,7 +14,7 @@ const honeypotModule: AddonDefinition = defineAddon({
   emoji: "🍯",
   description:
     "Decoy channels that catch compromised accounts and spam bots, with optional automatic punishment and moderation cases.",
-  version: "1.1.0",
+  version: "1.2.0",
   config: ConfigSchema,
   dataLifecycle: {
     async exportUserData(services, guildId, userId) {

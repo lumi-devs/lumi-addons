@@ -1,6 +1,7 @@
 export const ModuleName = "honeypot";
 export const ConfigKey = "honeypot-config";
 export const PunishmentCooldownMs = 30_000;
+export const StaffWarningCooldownMs = 10 * 60_000;
 export const MaxTrapChannelsListed = 10;
 export const ContentPreviewLength = 240;
 export const LastCatchTtlMs = 30 * 24 * 60 * 60 * 1_000;

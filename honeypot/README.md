@@ -11,9 +11,8 @@ Requires Lumi with add-on API v3 (`apiVersion: 3`).
 - Every real member message in a configured trap channel is checked. Threads created under a trap channel are covered too.
 - The bait message is required. It is posted in every trap channel, updated when you edit the configured text, and reposted if someone deletes it. Use `{count}` anywhere in the text for a live catch counter.
 - Normal bot messages and system messages are ignored. Webhook posts are treated as suspicious: the message is deleted without a member punishment.
-- Staff are never punished. The server owner, bots, members with an exempt role, and members with **Administrator**, **Manage Server**, **Ban Members**, **Kick Members**, **Moderate Members**, or **Manage Messages** are skipped. A staff catch still sends an alert so a compromised moderator account is visible.
+- Staff are never punished. The server owner, bots, members with an exempt role, and members with **Administrator**, **Manage Server**, **Ban Members**, **Kick Members**, **Moderate Members**, or **Manage Messages** are skipped. Their message is still deleted and they get a short DM asking them not to post in the trap. A staff catch still sends an alert so a compromised moderator account is visible.
 - Replies in a thread owned by someone else are ignored, because a shared thread link means the poster never saw the warning. The thread starter is still caught when they create the thread.
-- Dry run is on by default. Catches are logged and counted, but nothing is deleted, no DM is sent, and nobody is punished.
 - In live mode the configured action runs: `delete`, `softban`, `timeout`, `kick`, or `ban`. Softban is the default: the member is banned to remove their recent messages, then unbanned so they can rejoin after securing their account.
 - Before a punishment the member receives a DM explaining what happened and how to secure their account. Closed DMs are skipped silently.
 - The triggering message is forwarded to the alert channel before it is deleted, so attachments and embeds survive as evidence.
@@ -36,7 +35,6 @@ Configure through `/lumi` → **Modules** → **Honeypot**.
 | Timeout duration | 60 | Minutes, up to 40,320 (28 days). Used by `timeout`. |
 | Purge recent messages | 60 | Minutes of the member's history to remove. `0` disables purging. |
 | Delete trap message | on | Remove the triggering message. |
-| Dry run | on | Log catches without deleting, DMing, or punishing. |
 | DM the member | on | Explain the catch in a direct message before the punishment. |
 | Forward the message | on | Forward the triggering message to the alert channel before deletion. |
 | Exempt roles | none | Members with these roles are ignored. |
@@ -44,7 +42,7 @@ Configure through `/lumi` → **Modules** → **Honeypot**.
 
 The bot needs **View Channel**, **Read Message History**, **Send Messages**, and **Manage Messages** in trap channels. Purging also needs those permissions in every channel it scans. Punishments need **Moderate Members** (timeout), **Kick Members**, or **Ban Members** (softban and ban); the bot's highest role must also be above the target's highest role.
 
-Start with dry run on, pick trap channels, adjust the bait message, and run `/honeypot test`. When the alerts look right, turn dry run off. Bait is placed when the bot starts and re-checked every 10 minutes; a deleted bait is reposted immediately.
+Pick trap channels, adjust the bait message, and run `/honeypot test` to verify the alert channel. Bait is placed when the bot starts and re-checked every 10 minutes; a deleted bait is reposted immediately.
 
 ## Commands
 
@@ -63,7 +61,7 @@ Trap channels are managed in the module config, not with slash commands. Both co
 
 Stored per guild under the guild scope:
 
-- Catch counters: total catches, deletions, softbans, timeouts, kicks, bans, failures, ignored staff catches, and dry-run catches.
+- Catch counters: total catches, deletions, softbans, timeouts, kicks, bans, failures, and ignored staff catches.
 - The most recent catch: user ID, channel ID, trap channel ID, action, outcome, and timestamp, kept for 30 days. The module's data lifecycle hooks export and delete this record for a member.
 - The bait message ID per trap channel, so a deleted bait can be reposted.
 

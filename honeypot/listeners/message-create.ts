@@ -7,8 +7,8 @@ import { Events, type Message, MessageType } from "discord.js";
 import { refreshBaitForChannel } from "../bait.js";
 import { matchingTrapChannel } from "../channels.js";
 import { getConfig, type HoneypotAction, type HoneypotConfig } from "../config.js";
-import { ModuleName, PunishmentCooldownMs } from "../constants.js";
-import { sendMemberDirectMessage } from "../dm.js";
+import { ModuleName, PunishmentCooldownMs, StaffWarningCooldownMs } from "../constants.js";
+import { sendMemberDirectMessage, sendStaffWarning } from "../dm.js";
 import { forwardCaughtMessage } from "../forward.js";
 import { exemptionReason } from "../guard.js";
 import { sendAlert } from "../notify.js";
@@ -108,6 +108,14 @@ function deleteOutcome(
   return deleted === false ? "delete failed" : "message deleted";
 }
 
+function staffMessageDetail(
+  deleted: boolean | null,
+  config: HoneypotConfig,
+): string {
+  if (!config.deleteMessage) return "Message left in place";
+  return deleted === false ? "Delete failed" : "Message deleted";
+}
+
 function catchRecord(
   message: Message<true>,
   trapChannelId: string,
@@ -176,36 +184,9 @@ export const messageCreateListener: ListenerDefinition = {
         ? previewContent(message.content)
         : undefined;
     const reason = `Honeypot trap triggered in #${message.channel.name}`;
-    const forwarded = config.dryRun
-      ? false
-      : await forwardCaughtMessage(services, message, config);
-
-    if (config.dryRun) {
-      await sendAlert(
-        services,
-        config,
-        caughtCard({
-          userId: message.author.id,
-          channelId: message.channelId,
-          trapChannelId,
-          messageUrl: message.url,
-          action: config.action,
-          outcome: "dry run",
-          dryRun: true,
-          webhook,
-          ...(content ? { content } : {}),
-        }),
-      );
-      await recordCatch(
-        services,
-        message.guildId,
-        catchRecord(message, trapChannelId, config.action, "dry run"),
-        statBumps(null, ["dryRun"]),
-      );
-      return;
-    }
 
     if (webhook) {
+      const forwarded = await forwardCaughtMessage(services, message, config);
       const deleted = await deleteTrapMessage(message, config);
       await sendAlert(
         services,
@@ -217,7 +198,6 @@ export const messageCreateListener: ListenerDefinition = {
           messageUrl: message.url,
           action: "delete",
           outcome: deleteOutcome(deleted, config),
-          dryRun: false,
           webhook: true,
           forwarded,
           ...(content ? { content } : {}),
@@ -260,6 +240,22 @@ export const messageCreateListener: ListenerDefinition = {
       message.channelId,
     );
     if (exemption) {
+      const deleted = await deleteTrapMessage(message, config);
+      const warned = await claimCooldown(
+        services,
+        `honeypot:staff-warn:${message.guildId}:${member.id}`,
+        StaffWarningCooldownMs,
+      )
+        .then((claim) =>
+          claim.ok
+            ? sendStaffWarning(services, member, {
+                guildName: message.guild.name,
+                channelName: message.channel.name,
+                messageUrl: message.url,
+              })
+            : false,
+        )
+        .catch(() => false);
       await sendAlert(
         services,
         config,
@@ -270,10 +266,10 @@ export const messageCreateListener: ListenerDefinition = {
           messageUrl: message.url,
           action: config.action,
           outcome: "ignored",
-          dryRun: false,
           webhook: false,
           ignored: exemption,
-          forwarded,
+          detail: staffMessageDetail(deleted, config),
+          dmSent: warned,
           ...(content ? { content } : {}),
         }),
       );
@@ -281,6 +277,7 @@ export const messageCreateListener: ListenerDefinition = {
       return;
     }
 
+    const forwarded = await forwardCaughtMessage(services, message, config);
     const deleted = await deleteTrapMessage(message, config);
 
     if (config.action === "delete") {
@@ -294,7 +291,6 @@ export const messageCreateListener: ListenerDefinition = {
           messageUrl: message.url,
           action: "delete",
           outcome: deleteOutcome(deleted, config),
-          dryRun: false,
           webhook: false,
           forwarded,
           ...(content ? { content } : {}),
@@ -402,7 +398,6 @@ export const messageCreateListener: ListenerDefinition = {
         messageUrl: message.url,
         action: config.action,
         outcome: result.outcome,
-        dryRun: false,
         webhook: false,
         purged,
         dmSent,

@@ -23,7 +23,6 @@ export const ConfigSchema = z.object({
   timeoutMinutes: z.number().int().min(1).max(40_320).default(60),
   purgeMinutes: z.number().int().min(0).max(10_080).default(60),
   deleteMessage: z.boolean().default(true),
-  dryRun: z.boolean().default(true),
   dmMember: z.boolean().default(true),
   forwardMessage: z.boolean().default(true),
   exemptRoleIds: z.array(z.string()).default([]),

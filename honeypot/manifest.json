@@ -5,7 +5,7 @@
   "emoji": "🍯",
   "category": "Moderation",
   "description": "Decoy channels that catch compromised accounts and spam bots, with optional automatic punishment and moderation cases.",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "entry": "index.ts",
   "configKey": "honeypot-config",
   "configFields": [
@@ -70,14 +70,6 @@
       "label": "Delete trap message",
       "type": "boolean",
       "description": "Delete the message that triggered the trap.",
-      "category": "Policy",
-      "default": true
-    },
-    {
-      "key": "dryRun",
-      "label": "Dry run",
-      "type": "boolean",
-      "description": "Log catches without deleting messages or punishing members. Turn off when you trust the setup.",
       "category": "Policy",
       "default": true
     },

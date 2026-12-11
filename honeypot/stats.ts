@@ -11,7 +11,6 @@ export const StatKeys = {
   banned: "stats:ban",
   failed: "stats:failed",
   ignored: "stats:ignored",
-  dryRun: "stats:dryrun",
 } as const;
 
 export type StatKey = keyof typeof StatKeys;
@@ -38,7 +37,6 @@ export interface HoneypotStats {
   banned: number;
   failed: number;
   ignored: number;
-  dryRun: number;
 }
 
 export async function readStats(
@@ -61,7 +59,6 @@ export async function readStats(
     banned: read(StatKeys.banned),
     failed: read(StatKeys.failed),
     ignored: read(StatKeys.ignored),
-    dryRun: read(StatKeys.dryRun),
   };
 }
 
