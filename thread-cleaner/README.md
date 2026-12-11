@@ -10,6 +10,8 @@ Requires Lumi with add-on API v3 (`apiVersion: 3`).
 
 When a thread is created under an enabled parent channel, Thread Cleaner records its cleanup deadline. Every message posted in a tracked thread pushes that deadline back, at most once per 60 seconds per thread. Every five minutes a sweep removes the thread's human members, then archives it, or locks it before archiving when the configured action is `lock`. Bots and Thread Cleaner itself stay as members.
 
+Active threads without a record are adopted automatically from their latest message, both on startup and hourly. This covers threads created while the bot was offline, so an old thread cannot sit outside cleanup forever.
+
 Discord applies a shared sublimit to thread-member changes: roughly one operation per second, on top of a short burst. Removals go through a process-wide pacer so the add-on stays under that limit instead of collecting 429s and waiting out their retry delays. A channel with many members therefore takes about a second per member to clear.
 
 Each sweep processes every enabled guild and caps work per guild, so a busy server cannot crowd out cleanup in other servers. Tracking records are read in keyset pages, so guilds with more records than one page are fully scanned instead of only seeing the first page. Processed threads are removed from tracking immediately, so a thread is only cleaned up once. If a thread is deleted manually, its tracking record is removed. Missing threads and unknown-channel API errors are treated as stale and their records are discarded.

@@ -1,4 +1,5 @@
 import { type AddonDefinition, defineAddon } from "@lumi/addon-kit";
+import { backfillAllGuilds, backfillTask } from "./backfill.js";
 import { sweepCommand } from "./commands/sweep.js";
 import { ConfigSchema } from "./config.js";
 import { ModuleName } from "./constants.js";
@@ -13,7 +14,7 @@ const threadCleanerModule: AddonDefinition = defineAddon({
   emoji: "🧹",
   description:
     "Clears thread members and archives or locks threads after a configurable period of inactivity.",
-  version: "2.1.0",
+  version: "2.2.0",
   config: ConfigSchema,
   commands: [sweepCommand],
   listeners: [
@@ -21,7 +22,15 @@ const threadCleanerModule: AddonDefinition = defineAddon({
     messageCreateListener,
     threadDeleteListener,
   ],
-  tasks: [cleanupTask],
+  tasks: [cleanupTask, backfillTask],
+  async onReady(services) {
+    await backfillAllGuilds(services).catch((error) => {
+      services.observability.logger.warn(
+        "thread-cleaner startup backfill failed",
+        { error },
+      );
+    });
+  },
 });
 
 export default threadCleanerModule;
