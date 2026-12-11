@@ -1,4 +1,4 @@
-import type { ModuleServices } from "@lumi/module-kit";
+import { isDiscordErrorCode, type ModuleServices } from "@lumi/module-kit";
 import {
   cardCreateOptions,
   createActionButton,
@@ -155,12 +155,20 @@ export async function notifyReplyTarget(
       ],
     },
   );
-  await user.send(cardCreateOptions(card)).catch((e) =>
+  await user.send(cardCreateOptions(card)).catch((error) => {
+    if (isDiscordErrorCode(error, 50007, 50278)) {
+      services.observability.logger.debug("reply DM blocked", {
+        guildId,
+        userId: targetId,
+      });
+      return;
+    }
     services.observability.logger.warn("reply DM failed", {
       guildId,
-      error: e,
-    }),
-  );
+      userId: targetId,
+      error,
+    });
+  });
 }
 
 export async function handleReplySubmit(
