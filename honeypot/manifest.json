@@ -1,0 +1,120 @@
+{
+  "apiVersion": 3,
+  "name": "honeypot",
+  "displayName": "Honeypot",
+  "emoji": "🍯",
+  "category": "Moderation",
+  "description": "Decoy channels that catch compromised accounts and spam bots, with optional automatic punishment and moderation cases.",
+  "version": "1.1.0",
+  "entry": "index.ts",
+  "configKey": "honeypot-config",
+  "configFields": [
+    {
+      "key": "channelIds",
+      "label": "Trap channels",
+      "type": "multi-channel",
+      "description": "Decoy channels. Any non-exempt human message posted here is treated as a compromise.",
+      "category": "Trap",
+      "default": []
+    },
+    {
+      "key": "logChannelId",
+      "label": "Alert channel",
+      "type": "channel",
+      "description": "Where catch alerts are posted. Required for alerts, forwarding, and /honeypot test.",
+      "category": "Trap",
+      "default": null
+    },
+    {
+      "key": "baitMessage",
+      "label": "Bait message",
+      "type": "string",
+      "description": "Decoy message posted in every trap channel. Use {count} for the live catch counter. If it is deleted, it is posted again within minutes.",
+      "category": "Trap",
+      "required": true,
+      "default": "⚠️ **This channel is a honeypot.** Do not post here. Any message may be treated as spam and result in moderation.\n-# Messages caught here: **{count}**"
+    },
+    {
+      "key": "action",
+      "label": "Action",
+      "type": "select",
+      "description": "What to do to a caught member. Softban removes the member and their recent messages, then lets them rejoin. Delete only removes the message.",
+      "category": "Policy",
+      "default": "softban",
+      "choices": ["delete", "softban", "timeout", "kick", "ban"]
+    },
+    {
+      "key": "timeoutMinutes",
+      "label": "Timeout duration (minutes)",
+      "type": "number",
+      "description": "Used when the action is Timeout. Discord allows up to 40,320 minutes (28 days).",
+      "category": "Policy",
+      "default": 60,
+      "min": 1,
+      "max": 40320,
+      "integer": true
+    },
+    {
+      "key": "purgeMinutes",
+      "label": "Purge recent messages (minutes)",
+      "type": "number",
+      "description": "How far back to delete a caught member's messages. Discord's ban endpoint caps at 7 days, and it is used by softban and ban. Timeout and kick sweep the same window across readable channels. Set 0 to disable.",
+      "category": "Policy",
+      "default": 60,
+      "min": 0,
+      "max": 10080,
+      "integer": true
+    },
+    {
+      "key": "deleteMessage",
+      "label": "Delete trap message",
+      "type": "boolean",
+      "description": "Delete the message that triggered the trap.",
+      "category": "Policy",
+      "default": true
+    },
+    {
+      "key": "dryRun",
+      "label": "Dry run",
+      "type": "boolean",
+      "description": "Log catches without deleting messages or punishing members. Turn off when you trust the setup.",
+      "category": "Policy",
+      "default": true
+    },
+    {
+      "key": "dmMember",
+      "label": "DM the member",
+      "type": "boolean",
+      "description": "Explain the catch in a direct message before the punishment. Closed DMs are skipped silently.",
+      "category": "Delivery",
+      "default": true
+    },
+    {
+      "key": "forwardMessage",
+      "label": "Forward the message",
+      "type": "boolean",
+      "description": "Forward the triggering message to the alert channel so the evidence survives deletion.",
+      "category": "Delivery",
+      "default": true
+    },
+    {
+      "key": "exemptRoleIds",
+      "label": "Exempt roles",
+      "type": "multi-role",
+      "description": "Members with any of these roles are ignored by the trap. Staff permissions are always exempt.",
+      "category": "Access",
+      "default": []
+    },
+    {
+      "key": "includeContent",
+      "label": "Include message content",
+      "type": "boolean",
+      "description": "Include a short, sanitized preview of the triggering message in alerts.",
+      "category": "Privacy",
+      "default": true
+    }
+  ],
+  "requirements": [],
+  "conflicts": [],
+  "endUserDataStatement": "Stores per-guild catch counters, bait message IDs, and the most recent catch (user ID, channel ID, action, outcome, timestamp). Message content is only included in alerts when enabled and is never stored."
+}

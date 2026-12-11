@@ -1,0 +1,15 @@
+export const ModuleName = "honeypot";
+export const ConfigKey = "honeypot-config";
+export const PunishmentCooldownMs = 30_000;
+export const MaxTrapChannelsListed = 10;
+export const ContentPreviewLength = 240;
+export const LastCatchTtlMs = 30 * 24 * 60 * 60 * 1_000;
+export const BaitKeyPrefix = "bait:";
+export const BaitAuditCron = "*/10 * * * *";
+export const BaitCountPlaceholder = "{count}";
+export const PurgePageSize = 100;
+export const PurgeMaxMessages = 500;
+export const PurgeConcurrency = 4;
+export const MaxPurgeChannels = 100;
+export const BulkDeleteMaxAgeMs = 14 * 24 * 60 * 60 * 1_000;
+export const MaxBanDeleteSeconds = 604_800;
