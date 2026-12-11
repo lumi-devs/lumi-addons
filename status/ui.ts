@@ -86,10 +86,6 @@ export function listCard(view: ListView): CardReply {
   }
 
   return makeInfoCard("Rotating Statuses", lines, {
-    statusBadge: {
-      status: view.state.enabled ? "enabled" : "disabled",
-      label: view.state.enabled ? "ROTATING" : "PAUSED",
-    },
     footer: formatPageFooter(
       page,
       totalPages,
