@@ -47,7 +47,7 @@ const boosterRolesModule: ModuleDefinition = defineAddon({
   emoji: "🎨",
   description:
     "Personal custom roles for server boosters with sharing, moderation, and grace-period cleanup",
-  version: "2.0.0",
+  version: "2.1.0",
   config: ConfigSchema,
   dataLifecycle: {
     async exportUserData(services, guildId, userId) {

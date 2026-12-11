@@ -14,7 +14,7 @@ const confessionsModule: ModuleDefinition = defineModule({
   emoji: "🕊️",
   description:
     "Anonymous confessions with optional titles, threaded reply trees, reply DMs with opt-out, cooldowns, and hash-based moderator bans.",
-  version: "2.1.0",
+  version: "2.1.1",
   config: ConfigSchema,
   dataLifecycle: {
     async exportUserData(services, guildId, userId) {

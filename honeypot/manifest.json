@@ -5,7 +5,7 @@
   "emoji": "🍯",
   "category": "Moderation",
   "description": "Decoy channels that catch compromised accounts and spam bots, with optional automatic punishment and moderation cases.",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "entry": "index.ts",
   "configKey": "honeypot-config",
   "configFields": [
