@@ -1,97 +1,148 @@
-import type { ListenerDefinition, ModuleServices } from "@lumi/module-kit";
-import type { Interaction } from "discord.js";
-import { ModuleName } from "../config.js";
+import {
+  type ComponentHandlerDefinition,
+  isSnowflake,
+  type ListenerDefinition,
+  type ModuleServices,
+} from "@lumi/module-kit";
+import type {
+  ButtonInteraction,
+  Interaction,
+  ModalSubmitInteraction,
+} from "discord.js";
+import { ModPermitNode, ModuleName } from "../config.js";
+import {
+  ModBanButtonPrefix,
+  ModDeleteConfessionPrefix,
+  ModDeleteReplyPrefix,
+  ModUnbanButtonPrefix,
+} from "../modUi.js";
 import { openConfessModal } from "../openConfess.js";
+import {
+  ConfessModalId,
+  ListButtonPrefix,
+  MuteDmButtonPrefix,
+  NewConfessButtonId,
+  ReplyButtonPrefix,
+  ReplyModalPrefix,
+  ReplyToButtonPrefix,
+  ReplyToModalPrefix,
+  ReportButtonPrefix,
+  ReportReplyButtonPrefix,
+  UnmuteDmButtonPrefix,
+} from "../ui.js";
 import { handleConfessSubmit } from "./handlers/confess.js";
 import { handleDmOptOut, handleListButton } from "./handlers/misc.js";
 import {
-  handleReplyButton,
-  handleReplySubmit,
-} from "./handlers/reply.js";
-import {
-  handleReportButton,
-  handleReportReply,
-} from "./handlers/reports.js";
-import { isReplyPath } from "./helpers.js";
+  handleModBanToggle,
+  handleModDeleteButton,
+} from "./handlers/moderation.js";
+import { handleReplyButton, handleReplySubmit } from "./handlers/reply.js";
+import { handleReportButton, handleReportReply } from "./handlers/reports.js";
 
-export const interactionListener: ListenerDefinition = {
+function parsePositiveInt(raw: string | undefined): number | null {
+  const value = Number(raw);
+  return Number.isInteger(value) && value >= 1 ? value : null;
+}
+
+function buttonComponent(
+  customIdPrefix: string,
+  fn: (
+    interaction: ButtonInteraction,
+    services: ModuleServices,
+  ) => Promise<void>,
+  requiredPermit?: string,
+): ComponentHandlerDefinition {
+  return {
+    customIdPrefix,
+    guildOnly: true,
+    ...(requiredPermit ? { requiredPermit } : {}),
+    async handler(interaction, services) {
+      if (interaction.isButton()) await fn(interaction, services);
+    },
+  };
+}
+
+function modalComponent(
+  customIdPrefix: string,
+  fn: (
+    interaction: ModalSubmitInteraction,
+    services: ModuleServices,
+  ) => Promise<void>,
+): ComponentHandlerDefinition {
+  return {
+    customIdPrefix,
+    guildOnly: true,
+    async handler(interaction, services) {
+      if (interaction.isModalSubmit()) await fn(interaction, services);
+    },
+  };
+}
+
+function numberedButton(
+  prefix: string,
+  fn: (
+    interaction: ButtonInteraction,
+    services: ModuleServices,
+    number: number,
+  ) => Promise<void>,
+): ComponentHandlerDefinition {
+  return buttonComponent(`${prefix}:`, async (interaction, services) => {
+    const number = parsePositiveInt(interaction.customId.split(":")[2]);
+    if (number !== null) await fn(interaction, services, number);
+  });
+}
+
+export const confessionComponents: readonly ComponentHandlerDefinition[] = [
+  buttonComponent(NewConfessButtonId, openConfessModal),
+  modalComponent(ConfessModalId, handleConfessSubmit),
+  numberedButton(ReplyButtonPrefix, (i, s, n) => handleReplyButton(i, s, n, null)),
+  numberedButton(ReplyToButtonPrefix, (i, s, n) =>
+    handleReplyButton(i, s, n, i.message.id),
+  ),
+  modalComponent(`${ReplyModalPrefix}:`, async (i, s) => {
+    const number = parsePositiveInt(i.customId.split(":")[2]);
+    if (number !== null) await handleReplySubmit(i, s, number, null);
+  }),
+  modalComponent(`${ReplyToModalPrefix}:`, async (i, s) => {
+    const parts = i.customId.split(":");
+    const number = parsePositiveInt(parts[2]);
+    const parentMessageId = parts[3];
+    if (number !== null && isSnowflake(parentMessageId)) {
+      await handleReplySubmit(i, s, number, parentMessageId);
+    }
+  }),
+  numberedButton(ReportButtonPrefix, handleReportButton),
+  numberedButton(ReportReplyButtonPrefix, (i, s, n) =>
+    handleReportReply(i, s, n, i.message.id),
+  ),
+  buttonComponent(
+    `${ListButtonPrefix}:`,
+    (i, s) => handleListButton(i, s, i.customId.split(":")),
+    ModPermitNode,
+  ),
+  buttonComponent(`${ModBanButtonPrefix}:`, handleModBanToggle, ModPermitNode),
+  buttonComponent(`${ModUnbanButtonPrefix}:`, handleModBanToggle, ModPermitNode),
+  buttonComponent(
+    `${ModDeleteConfessionPrefix}:`,
+    handleModDeleteButton,
+    ModPermitNode,
+  ),
+  buttonComponent(`${ModDeleteReplyPrefix}:`, handleModDeleteButton, ModPermitNode),
+];
+
+export const dmPreferenceListener: ListenerDefinition = {
   event: "interactionCreate",
   async handler(interaction: Interaction, services: ModuleServices) {
-    if (interaction.isButton()) {
-      if (!interaction.customId.startsWith(`${ModuleName}:`)) return;
-      const parts = interaction.customId.split(":");
-      const action = parts[1];
-
-      if (action === "mutedms" || action === "unmutedms") {
-        await handleDmOptOut(
-          interaction,
-          services,
-          parts[2],
-          action === "mutedms",
-        );
-        return;
-      }
-
-      if (action === "new") {
-        await openConfessModal(interaction, services);
-        return;
-      }
-
-      if (action === "reply" || action === "replyto") {
-        const number = Number(parts[2]);
-        if (!Number.isInteger(number) || number < 1) return;
-        const parentPath = action === "replyto" && isReplyPath(parts[3])
-          ? parts[3]
-          : null;
-        if (action === "replyto" && !parentPath) return;
-        await handleReplyButton(interaction, services, number, parentPath);
-        return;
-      }
-
-      if (action === "report") {
-        const number = Number(parts[2]);
-        if (!Number.isInteger(number) || number < 1) return;
-        await handleReportButton(interaction, services, number);
-        return;
-      }
-
-      if (action === "reportreply") {
-        const number = Number(parts[2]);
-        if (!Number.isInteger(number) || number < 1) return;
-        if (!isReplyPath(parts[3])) return;
-        await handleReportReply(interaction, services, number, parts[3]);
-        return;
-      }
-
-      if (action === "list") {
-        await handleListButton(interaction, services, parts);
-      }
+    if (!interaction.isButton()) return;
+    if (
+      !interaction.customId.startsWith(`${MuteDmButtonPrefix}:`) &&
+      !interaction.customId.startsWith(`${UnmuteDmButtonPrefix}:`)
+    ) {
       return;
     }
-
-    if (interaction.isModalSubmit()) {
-      if (!interaction.customId.startsWith(`${ModuleName}:`)) return;
-      const parts = interaction.customId.split(":");
-      const action = parts[1];
-
-      if (action === "confess") {
-        await handleConfessSubmit(interaction, services);
-        return;
-      }
-
-      if (action === "replysubmit") {
-        const number = Number(parts[2]);
-        if (!Number.isInteger(number) || number < 1) return;
-        await handleReplySubmit(interaction, services, number, null);
-        return;
-      }
-
-      if (action === "replytosubmit") {
-        const number = Number(parts[2]);
-        if (!Number.isInteger(number) || number < 1) return;
-        if (!isReplyPath(parts[3])) return;
-        await handleReplySubmit(interaction, services, number, parts[3]);
-      }
-    }
+    const [mod, action, guildId] = interaction.customId.split(":");
+    if (mod !== ModuleName) return;
+    if (action !== "mutedms" && action !== "unmutedms") return;
+    await handleDmOptOut(interaction, services, guildId, action === "mutedms");
   },
 };

@@ -4,6 +4,7 @@ import { z } from "zod";
 
 export const ModuleName = "confessions";
 export const ConfigKey = "confessions-config";
+export const ModPermitNode = "mod.confessions";
 
 export const ConfigSchema = z.object({
   confessionChannelId: z.string().min(1).nullable().default(null),

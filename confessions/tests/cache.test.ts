@@ -2,10 +2,9 @@ import { describe, expect, it } from "bun:test";
 import type { ModuleServices } from "@lumi/module-kit";
 import { createMockModuleServices } from "@lumi/module-kit/testing";
 import { getConfig } from "../config.js";
+import { authorHashFor, getSalt } from "../crypto.js";
 import {
-  authorHashFor,
   banAuthor,
-  getSalt,
   hasReplyDmOptOut,
   isBanned,
   listRecentConfessions,

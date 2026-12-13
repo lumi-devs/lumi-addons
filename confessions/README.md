@@ -27,9 +27,9 @@ cannot recompute or verify who authored a confession or reply without the
 runtime secret.
 
 That irreversible hash exists solely so moderators can ban or unban the author
-of a numbered confession, mark replies by the original poster (**OP**), and
-key cooldowns and DM opt-outs. It is used in moderation audits, which are only
-sent to the configured Moderation Log channel, never to public channels.
+of a confession or reply, mark replies by the original poster (**OP**), and
+key cooldowns and DM opt-outs. It is shown in Moderation Log and Report Log
+cards, never in public channels.
 
 **No raw user IDs are stored anywhere** in durable data or cache:
 
@@ -54,19 +54,21 @@ sent to the configured Moderation Log channel, never to public channels.
 - With **Auto-Thread** enabled, a thread named `Confession #N` opens under the
   card. Replies post there. If the thread is unavailable, replies fall back to
   the confession channel.
-- Reply cards are kept clean: they show a quote of the parent when replying to a
-  reply and use Discord's native reply reference, but never display numbering.
-  Hierarchical numbering (`1.1`, `1.1.1`) appears only in the moderation log,
-  report cards, and the ephemeral confirmation messages.
+- Reply cards show a quote of the parent when replying to a reply and use
+  Discord's native reply reference. Backend reply records are keyed directly by
+  Discord message ID (`r:<number>:<messageId>`) with no tree numbering.
 - A reply author who is the confession's own author is marked with a **👑 OP**
   footer and a gold side panel.
 - Each confession card and each reply card has a **Reply** button. Replying to a
   reply targets that reply's author (native message reference plus a quote), not
   the root confession.
 - Each card also has a **Report** button when a Report Log Channel is configured.
-  Reporting sends an anonymous report to that channel with the reporter, the
-  confession or reply path, and a jump link. It never includes the author's
-  identity, and each card can only be reported once.
+  Reporting sends a report card to that channel with the reporter, author hash,
+  confession reference, content, jump link, and **Ban Author** / **Delete**
+  moderation buttons. Each message can only be reported once.
+- Moderator Audit cards posted to the Moderation Log include **Ban Author** (which
+  toggles to **Unban Author**) and **Delete Confession** / **Delete Reply**
+  buttons gated by the `mod.confessions` permit.
 - When **Reply DM Notifications** is enabled, the parent author gets a DM with a
   jump link. The DM includes a **Stop these DMs** button; the preference is per
   server and reversible.
@@ -74,7 +76,7 @@ sent to the configured Moderation Log channel, never to public channels.
   is claimed atomically before posting and released if posting or saving fails,
   so concurrent submissions cannot both succeed.
 - A banned author cannot submit confessions or anonymous replies until a
-  moderator unbans them by confession number.
+  moderator unbans them.
 
 ## Setup
 
@@ -92,28 +94,28 @@ Configure the addon in `/lumi` -> **Modules** -> **Confessions**.
 | Cooldown (minutes) | 5 | Minimum gap between confessions from one author. `0` disables it. |
 
 The bot needs **View Channel**, **Send Messages**, and **Embed Links** in the
-confession channel. Uploaded images are fetched and re-attached to the
-confession or reply message so they remain available. Reports need **Send Messages**
+confession channel. Uploaded images are rendered straight from Discord's
+attachment URL, so the bot never re-uploads them. Reports need **Send Messages**
 and **Embed Links** in the configured report log channel, and moderator audits
 need the same in the moderation log channel. For auto-threads it also needs
 **Create Public Threads** and **Send Messages in Threads**. Deleting confessions
 uses **Manage Messages**, and removing their threads uses **Manage Threads**. No
 privileged gateway intents are required.
 
-## Commands
+## Commands & Permits
 
-| Command | Permission | Description |
+| Command | Permit | Description |
 |---|---|---|
 | `/confess` | Everyone | Open the anonymous confession modal. |
-| `/confessions ban <number>` | `mod.*` + Manage Messages | Ban the anonymous author of a confession. |
-| `/confessions unban [number] [hash]` | `mod.*` + Manage Messages | Lift that author's ban by confession number or 64-character author hash. |
-| `/confessions delete <number>` | `mod.*` + Manage Messages | Delete the confession, its thread, and stored reply records where possible. |
-| `/confessions list` | `mod.*` | Paginated list of recent confession numbers with jump links. |
+| `/confessions ban <number>` | `mod.confessions` | Ban the anonymous author of a confession. |
+| `/confessions unban [number] [hash]` | `mod.confessions` | Lift that author's ban by confession number or 64-character author hash. |
+| `/confessions delete <number>` | `mod.confessions` | Delete the confession, its thread, and stored reply records where possible. |
+| `/confessions list` | `mod.confessions` | Paginated list of recent confession numbers with jump links. |
 
-Moderation never reveals an author publicly. The moderation log records the
-confession or reply path, the action, and the irreversible author hash for
-audits; ban and unban resolve the author from the confession number, so that
-confession must still be recorded. Deleting a confession does not clear a ban.
+Moderation never reveals an author publicly. The Moderation Log and Report Log
+cards include **Ban Author** / **Unban Author** and **Delete** buttons gated by
+`mod.confessions` (also satisfied by `mod.*`). Deleting a confession does not
+clear a ban.
 
 ## Data and erasure
 
@@ -123,15 +125,15 @@ Stored per server:
 - per confession: number, title, text, image URL, channel/message/thread IDs,
   the keyed `authorHash`, and an optional AES-256-GCM encrypted `replyToken`
   (omitted when reply DMs are disabled or the author opted out);
-- per reply: hierarchical path (`1.1`, `1.1.1`), parent path, message/channel
-  IDs, text, image URL, the keyed `authorHash`, and an optional encrypted
-  `replyToken`;
+- per reply: Discord `messageId`, confession number, `parentMessageId`,
+  channel ID, text, image URL, `isOp`, timestamp, the keyed `authorHash`, and
+  an optional encrypted `replyToken`;
 - per-user DM opt-out markers keyed by `authorHash` (`dmopt:<hash>`);
 - ban records keyed by `authorHash` (`ban:<hash>`);
 - per confession and per reply report markers holding only a timestamp.
 
 Deleting a confession removes its metadata, number index, reply records, reply
-counters, and its message and thread on a best-effort basis.
+report markers, and its message and thread on a best-effort basis.
 
 ### GDPR limits
 

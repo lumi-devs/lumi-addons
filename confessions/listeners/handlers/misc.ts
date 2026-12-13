@@ -1,20 +1,20 @@
-import { isSnowflake, type ModuleServices } from "@lumi/module-kit";
+import { type ModuleServices, requireGuildId } from "@lumi/module-kit";
 import {
   cardMessage,
   createActionButton,
   ephemeralCard,
-  makeErrorCard,
   makeSuccessCard,
   makeWarningCard,
   row,
 } from "@lumi/ui";
-import { type ButtonInteraction, ButtonStyle } from "discord.js";
-import { listRecentConfessions, setReplyDmOptOut } from "../../data.js";
 import {
-  buildConfessionList,
-  UnmuteDmButtonPrefix,
-} from "../../ui.js";
-import { replyEphemeral, requireEnabledGuild } from "../helpers.js";
+  type ButtonInteraction,
+  ButtonStyle,
+  MessageFlags,
+} from "discord.js";
+import { listRecentConfessions, setReplyDmOptOut } from "../../data.js";
+import { buildConfessionList, UnmuteDmButtonPrefix } from "../../ui.js";
+import { replyError } from "../helpers.js";
 
 export async function handleDmOptOut(
   interaction: ButtonInteraction,
@@ -22,7 +22,7 @@ export async function handleDmOptOut(
   guildId: string | undefined,
   optOut: boolean,
 ): Promise<void> {
-  if (!guildId || !isSnowflake(guildId)) return;
+  if (!guildId) return;
   await setReplyDmOptOut(services, guildId, interaction.user.id, optOut);
 
   const card = optOut
@@ -46,12 +46,19 @@ export async function handleDmOptOut(
         "You'll be DM'd when someone replies to you again.",
       );
 
+  const payload = interaction.inGuild() ? ephemeralCard(card) : card;
   if (interaction.deferred || interaction.replied) {
-    await interaction.editReply(cardMessage(card)).catch(() => undefined);
+    await interaction.editReply(cardMessage(payload)).catch(() => undefined);
     return;
   }
-  const payload = interaction.inGuild() ? ephemeralCard(card) : card;
-  await interaction.reply(payload).catch(() => undefined);
+  await interaction
+    .reply({
+      ...payload,
+      ...(interaction.inGuild()
+        ? { flags: (payload.flags ?? 0) | MessageFlags.Ephemeral }
+        : {}),
+    })
+    .catch(() => undefined);
 }
 
 export async function handleListButton(
@@ -64,19 +71,17 @@ export async function handleListButton(
   if (!userId) return;
 
   if (interaction.user.id !== userId) {
-    await replyEphemeral(
+    await replyError(
       interaction,
-      makeErrorCard(
-        "Not Your Panel",
-        "This confession list belongs to another moderator.",
-      ),
+      "Not Your Panel",
+      "This confession list belongs to another moderator.",
     );
     return;
   }
 
   if (action !== "prev" && action !== "next") return;
 
-  const guildId = await requireEnabledGuild(interaction, services);
+  const guildId = requireGuildId(interaction.guildId);
   if (!guildId) return;
 
   const page = Number(parts[4]);

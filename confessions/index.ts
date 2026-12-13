@@ -1,20 +1,21 @@
-import {
-  defineModule,
-  type ModuleDefinition,
-} from "@lumi/module-kit";
+import { defineAddon } from "@lumi/addon-kit";
+import type { ModuleDefinition } from "@lumi/module-kit";
 import { confessCommand } from "./commands/confess.js";
 import { confessionsCommand } from "./commands/confessions.js";
-import { ConfigSchema, ModuleName } from "./config.js";
+import { ConfigSchema, ModPermitNode, ModuleName } from "./config.js";
 import { eraseUserHashData, readUserHashStatus } from "./data.js";
-import { interactionListener } from "./listeners/interactions.js";
+import {
+  confessionComponents,
+  dmPreferenceListener,
+} from "./listeners/interactions.js";
 
-const confessionsModule: ModuleDefinition = defineModule({
+const confessionsModule: ModuleDefinition = defineAddon({
   name: ModuleName,
   displayName: "Confessions",
   emoji: "🕊️",
   description:
-    "Anonymous confessions with optional titles, threaded reply trees, reply DMs with opt-out, cooldowns, and hash-based moderator bans.",
-  version: "2.1.1",
+    "Anonymous confessions with optional titles, replies, reply DMs with opt-out, cooldowns, and hash-based moderator bans.",
+  version: "2.2.0",
   config: ConfigSchema,
   dataLifecycle: {
     async exportUserData(services, guildId, userId) {
@@ -48,8 +49,14 @@ const confessionsModule: ModuleDefinition = defineModule({
     },
   },
   commands: [confessCommand, confessionsCommand],
-  listeners: [interactionListener],
+  components: [...confessionComponents],
+  listeners: [dmPreferenceListener],
   tasks: [],
+  permitNodes: [ModPermitNode],
+  async onLoad() {
+    return [];
+  },
+  async onUnload() {},
 });
 
 export default confessionsModule;

@@ -5,18 +5,24 @@ import {
   cardMessage,
   ephemeralCard,
   makeErrorCard,
+  makeSuccessCard,
   makeWarningCard,
+  type Row,
 } from "@lumi/ui";
 import {
+  type AttachmentBuilder,
   type ButtonInteraction,
   type ChatInputCommandInteraction,
   type Interaction,
   MessageFlags,
   type ModalBuilder,
+  type ModalSubmitInteraction,
   type SendableChannels,
 } from "discord.js";
-import { ModuleName } from "../config.js";
-import type { ConfessionRecord } from "../data.js";
+import { encryptAuthorId } from "../crypto.js";
+import { type ConfessionRecord, hasReplyDmOptOut } from "../data.js";
+import { ModCardDefaultFooter } from "../modUi.js";
+import { attachmentFromUpload, readUploadedImage } from "../uploads.js";
 
 export async function deferEphemeral(
   interaction: Interaction,
@@ -58,43 +64,76 @@ export async function replyEphemeral(
   }
 }
 
-export async function requireEnabledGuild(
+export const replyError = (
   interaction: Interaction,
+  title: string,
+  body: string,
+) => replyEphemeral(interaction, makeErrorCard(title, body));
+
+export const replyWarning = (
+  interaction: Interaction,
+  title: string,
+  body: string,
+) => replyEphemeral(interaction, makeWarningCard(title, body));
+
+export const replySuccess = (
+  interaction: Interaction,
+  title: string,
+  body: string,
+) => replyEphemeral(interaction, makeSuccessCard(title, body));
+
+export async function fetchSendableChannel(
   services: ModuleServices,
+  channelId: string,
+): Promise<SendableChannels | null> {
+  const channel = await services.client.channels
+    .fetch(channelId)
+    .catch(() => null);
+  return channel?.isSendable() ? channel : null;
+}
+
+export type ImagePrepareResult =
+  | { ok: true; attachment: AttachmentBuilder | null; sourceUrl: string | null }
+  | { ok: false; title: string; body: string };
+
+export async function prepareUploadedAttachment(
+  interaction: ModalSubmitInteraction,
+  allowImages: boolean,
+  fieldId: string,
+): Promise<ImagePrepareResult> {
+  const upload = allowImages ? readUploadedImage(interaction, fieldId) : null;
+  if (!upload) return { ok: true, attachment: null, sourceUrl: null };
+  if (
+    upload.contentType !== null &&
+    !upload.contentType.startsWith("image/")
+  ) {
+    return {
+      ok: false,
+      title: "Invalid Image",
+      body: "The attached file must be an image.",
+    };
+  }
+  const attachment = await attachmentFromUpload(upload);
+  if (!attachment) {
+    return {
+      ok: false,
+      title: "Could Not Process Image",
+      body: "The image could not be read. Please try again with a smaller image.",
+    };
+  }
+  return { ok: true, attachment, sourceUrl: upload.url };
+}
+
+export async function resolveReplyToken(
+  services: ModuleServices,
+  guildId: string,
+  userId: string,
+  replyDmEnabled: boolean,
 ): Promise<string | null> {
-  const guildId = interaction.guildId;
-  if (!guildId) {
-    await replyEphemeral(
-      interaction,
-      makeErrorCard("Server Only", "Confessions can only be used in a server."),
-    );
-    return null;
-  }
-  if (!services.modules.isEnabled(guildId, ModuleName)) {
-    await replyEphemeral(
-      interaction,
-      makeErrorCard(
-        "Module Disabled",
-        "The Confessions module is disabled on this server.",
-      ),
-    );
-    return null;
-  }
-  return guildId;
-}
-
-export function isImageUpload(
-  upload: { contentType: string | null } | null,
-): boolean {
-  return (
-    upload === null ||
-    upload.contentType === null ||
-    upload.contentType.startsWith("image/")
-  );
-}
-
-export function isReplyPath(value: string | undefined): value is string {
-  return typeof value === "string" && /^\d+\.\d+(?:\.\d+)*$/.test(value);
+  if (!replyDmEnabled) return null;
+  return (await hasReplyDmOptOut(services, guildId, userId))
+    ? null
+    : encryptAuthorId(userId);
 }
 
 export async function resolveReplyChannel(
@@ -102,17 +141,10 @@ export async function resolveReplyChannel(
   record: ConfessionRecord,
 ): Promise<SendableChannels | null> {
   if (record.index.threadId) {
-    const thread = await services.client.channels
-      .fetch(record.index.threadId)
-      .catch(() => null);
-    if (thread?.isSendable()) return thread;
+    const thread = await fetchSendableChannel(services, record.index.threadId);
+    if (thread) return thread;
   }
-
-  const channel = await services.client.channels
-    .fetch(record.index.channelId)
-    .catch(() => null);
-  if (channel?.isSendable()) return channel;
-  return null;
+  return fetchSendableChannel(services, record.index.channelId);
 }
 
 export async function sendModeratorAudit(
@@ -121,17 +153,19 @@ export async function sendModeratorAudit(
   title: string,
   lines: string[],
   imageUrl: string | null,
+  actionRow: Row,
 ): Promise<void> {
   if (!logChannelId) return;
-  const channel = await services.client.channels
-    .fetch(logChannelId)
-    .catch(() => null);
-  if (!channel?.isSendable()) return;
+  const channel = await fetchSendableChannel(services, logChannelId);
+  if (!channel) return;
   await channel
     .send(
       cardCreateOptions(
-        makeWarningCard(title, lines, {
+        makeWarningCard(title, [lines.join("\n")], {
           ...(imageUrl ? { headerImages: [imageUrl] } : {}),
+          footer: ModCardDefaultFooter,
+          actionRows: [actionRow],
+          separatorAboveActionRows: true,
         }),
       ),
     )

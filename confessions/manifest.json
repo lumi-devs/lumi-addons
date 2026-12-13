@@ -4,8 +4,8 @@
   "displayName": "Confessions",
   "emoji": "🕊️",
   "category": "Community",
-  "description": "Anonymous confessions with titles, threaded reply trees, reply DMs with opt-out, cooldowns, and hash-based moderator bans.",
-  "version": "2.1.1",
+  "description": "Anonymous confessions with titles, replies, reply DMs with opt-out, cooldowns, and hash-based moderator bans.",
+  "version": "2.2.0",
   "entry": "index.ts",
   "configKey": "confessions-config",
   "configFields": [
@@ -77,5 +77,5 @@
   ],
   "requirements": [],
   "conflicts": [],
-  "endUserDataStatement": "Stores a per-guild random salt, keyed HMAC-SHA256 author hashes (bound to a runtime secret not stored in the database) used only for bans, cooldowns, OP checks, and DM opt-outs, plus confession titles and text, upload URLs, message and thread IDs, reply paths, counters, and report markers holding only a timestamp. No raw user IDs are stored anywhere; reply DM notifications use AES-256-GCM encrypted reply tokens stored only when reply DMs are enabled and the author has not opted out. Reply tokens, DM opt-outs, bans, and cooldowns are erasable through the module data-deletion request. Reporters are named only in the report message sent to the configured report channel, not in stored data."
+  "endUserDataStatement": "Stores a per-guild random salt, keyed HMAC-SHA256 author hashes (bound to a runtime secret not stored in the database) used only for bans, cooldowns, OP checks, and DM opt-outs, plus confession titles and text, upload URLs, message and thread IDs, parent message IDs, counters, and report markers holding only a timestamp. No raw user IDs are stored anywhere; reply DM notifications use AES-256-GCM encrypted reply tokens stored only when reply DMs are enabled and the author has not opted out. Reply tokens, DM opt-outs, bans, and cooldowns are erasable through the module data-deletion request. Reporters are named only in the report message sent to the configured report channel, not in stored data."
 }

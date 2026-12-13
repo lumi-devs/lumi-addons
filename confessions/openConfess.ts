@@ -1,13 +1,10 @@
-import type { ModuleServices } from "@lumi/module-kit";
+import { type ModuleServices, requireGuildId } from "@lumi/module-kit";
 import { makeErrorCard, makeWarningCard } from "@lumi/ui";
 import type { ButtonInteraction, ChatInputCommandInteraction } from "discord.js";
 import { getConfig } from "./config.js";
-import { authorHashFor, isBanned, onCooldown } from "./data.js";
-import {
-  replyEphemeral,
-  requireEnabledGuild,
-  showModal,
-} from "./listeners/helpers.js";
+import { authorHashFor } from "./crypto.js";
+import { isBanned, onCooldown } from "./data.js";
+import { replyEphemeral, showModal } from "./listeners/helpers.js";
 import { buildConfessModal } from "./ui.js";
 
 type ModalSource = ButtonInteraction | ChatInputCommandInteraction;
@@ -16,7 +13,7 @@ export async function openConfessModal(
   interaction: ModalSource,
   services: ModuleServices,
 ): Promise<void> {
-  const guildId = await requireEnabledGuild(interaction, services);
+  const guildId = requireGuildId(interaction.guildId);
   if (!guildId) return;
 
   const [config, authorHash] = await Promise.all([
@@ -51,7 +48,6 @@ export async function openConfessModal(
     );
     return;
   }
-
   if (banned) {
     await replyEphemeral(
       interaction,

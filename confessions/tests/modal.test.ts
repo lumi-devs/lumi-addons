@@ -18,11 +18,7 @@ describe("showModal", () => {
       },
     };
 
-    await showModal(
-      interaction as never,
-      services(warn),
-      {} as never,
-    );
+    await showModal(interaction as never, services(warn), {} as never);
 
     expect(warn).toHaveBeenCalledOnce();
   });

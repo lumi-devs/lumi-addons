@@ -1,6 +1,23 @@
 import { describe, expect, it } from "bun:test";
-import { decryptAuthorId, encryptAuthorId, hashAuthor } from "../data.js";
-import { isReplyPath } from "../listeners/helpers.js";
+import { decryptAuthorId, encryptAuthorId, hashAuthor } from "../crypto.js";
+import {
+  confessionReportKey,
+  replyKey,
+  replyReportKey,
+} from "../data.js";
+import {
+  ModBanButtonPrefix,
+  ModDeleteConfessionPrefix,
+  ModDeleteReplyPrefix,
+  ModUnbanButtonPrefix,
+  parseModBanCustomId,
+  parseModDeleteCustomId,
+} from "../modUi.js";
+import {
+  ReplyToButtonPrefix,
+  ReplyToModalPrefix,
+  ReportReplyButtonPrefix,
+} from "../ui.js";
 
 describe("hashAuthor", () => {
   it("produces deterministic output for same salt and userId", () => {
@@ -10,12 +27,14 @@ describe("hashAuthor", () => {
     const hash2 = hashAuthor(salt, userId);
     expect(hash1).toBe(hash2);
   });
+
   it("produces different hashes for different userIds", () => {
     const salt = "test-salt-123";
     const hash1 = hashAuthor(salt, "user1");
     const hash2 = hashAuthor(salt, "user2");
     expect(hash1).not.toBe(hash2);
   });
+
   it("produces different hashes for different salts", () => {
     const userId = "123456789012345678";
     const hash1 = hashAuthor("salt1", userId);
@@ -28,249 +47,40 @@ describe("hashAuthor", () => {
     expect(hash).toMatch(/^[0-9a-f]{64}$/);
   });
 
-  it("handles empty userId", () => {
-    const hash = hashAuthor("salt", "");
-    expect(hash).toMatch(/^[0-9a-f]{64}$/);
+  it("handles empty userId and empty salt", () => {
+    expect(hashAuthor("salt", "")).toMatch(/^[0-9a-f]{64}$/);
+    expect(hashAuthor("", "user")).toMatch(/^[0-9a-f]{64}$/);
   });
 
-  it("handles empty salt", () => {
-    const hash = hashAuthor("", "user");
-    expect(hash).toMatch(/^[0-9a-f]{64}$/);
+  it("handles special characters and unicode in userId", () => {
+    expect(hashAuthor("salt", "user@#$%^&*()")).toMatch(/^[0-9a-f]{64}$/);
+    expect(hashAuthor("salt", "用户🎉")).toMatch(/^[0-9a-f]{64}$/);
   });
 
-  it("handles special characters in userId", () => {
-    const hash = hashAuthor("salt", "user@#$%^&*()");
-    expect(hash).toMatch(/^[0-9a-f]{64}$/);
-  });
-
-  it("handles unicode in userId", () => {
-    const hash = hashAuthor("salt", "用户🎉");
-    expect(hash).toMatch(/^[0-9a-f]{64}$/);
-  });
-
-  it("is case-sensitive for userId", () => {
-    const hash1 = hashAuthor("salt", "USER");
-    const hash2 = hashAuthor("salt", "user");
-    expect(hash1).not.toBe(hash2);
-  });
-
-  it("is case-sensitive for salt", () => {
-    const hash1 = hashAuthor("SALT", "user");
-    const hash2 = hashAuthor("salt", "user");
-    expect(hash1).not.toBe(hash2);
+  it("is case-sensitive for userId and salt", () => {
+    expect(hashAuthor("salt", "USER")).not.toBe(hashAuthor("salt", "user"));
+    expect(hashAuthor("SALT", "user")).not.toBe(hashAuthor("salt", "user"));
   });
 });
 
-describe("isReplyPath", () => {
-  it("returns true for valid top-level reply path", () => {
-    expect(isReplyPath("1.1")).toBe(true);
-    expect(isReplyPath("123.456")).toBe(true);
+describe("flat reply and report key formats", () => {
+  it("replyKey uses confession number and messageId without prefix collisions", () => {
+    expect(replyKey(1, "123456789012345678")).toBe("r:1:123456789012345678");
+    expect(replyKey(10, "123456789012345678")).toBe("r:10:123456789012345678");
+    expect(replyKey(10, "123456789012345678").startsWith("r:1:")).toBe(false);
   });
 
-  it("returns true for valid nested reply path", () => {
-    expect(isReplyPath("1.1.1")).toBe(true);
-    expect(isReplyPath("1.2.3.4.5")).toBe(true);
-    expect(isReplyPath("123.456.789")).toBe(true);
+  it("confessionReportKey and replyReportKey never collide", () => {
+    const cKey = confessionReportKey(42);
+    const rKey = replyReportKey(42, "123456789012345678");
+    expect(cKey).toBe("reported:42");
+    expect(rKey).toBe("reported:r:42:123456789012345678");
+    expect(cKey).not.toBe(rKey);
   });
 
-  it("returns false for empty string", () => {
-    expect(isReplyPath("")).toBe(false);
-  });
-
-  it("returns false for confession number only (no dot)", () => {
-    expect(isReplyPath("1")).toBe(false);
-    expect(isReplyPath("123")).toBe(false);
-  });
-
-  it("returns false for paths with non-numeric parts", () => {
-    expect(isReplyPath("1.a")).toBe(false);
-    expect(isReplyPath("a.1")).toBe(false);
-    expect(isReplyPath("1.1.a")).toBe(false);
-  });
-
-  it("returns true for paths with leading zeros (current behavior)", () => {
-    expect(isReplyPath("01.1")).toBe(true);
-    expect(isReplyPath("1.01")).toBe(true);
-  });
-  it("returns false for negative numbers", () => {
-    expect(isReplyPath("-1.1")).toBe(false);
-    expect(isReplyPath("1.-1")).toBe(false);
-  });
-
-  it("returns false for decimal numbers", () => {
-    expect(isReplyPath("1.1.5")).toBe(true);
-    expect(isReplyPath("1.5")).toBe(true);
-  });
-
-  it("returns false for undefined", () => {
-    expect(isReplyPath(undefined)).toBe(false);
-  });
-
-  it("returns false for null-like strings", () => {
-    expect(isReplyPath("null")).toBe(false);
-    expect(isReplyPath("undefined")).toBe(false);
-  });
-
-  it("returns false for paths with extra dots", () => {
-    expect(isReplyPath("1..1")).toBe(false);
-    expect(isReplyPath(".1.1")).toBe(false);
-    expect(isReplyPath("1.1.")).toBe(false);
-  });
-
-  it("returns false for very long valid paths", () => {
-    const longPath = Array.from({ length: 50 }, (_, i) => i + 1).join(".");
-    expect(isReplyPath(longPath)).toBe(true);
-  });
-});
-
-describe("nextReplyPath logic (simulated)", () => {
-  it("generates correct path for top-level reply", () => {
-    const base = "5";
-    const index = 1;
-    const path = `${base}.${index}`;
-    expect(path).toBe("5.1");
-  });
-
-  it("generates correct path for nested reply", () => {
-    const base = "5.2";
-    const index = 3;
-    const path = `${base}.${index}`;
-    expect(path).toBe("5.2.3");
-  });
-
-  it("increments correctly for multiple replies to same parent", () => {
-    const base = "10";
-    expect(`${base}.${1}`).toBe("10.1");
-    expect(`${base}.${2}`).toBe("10.2");
-    expect(`${base}.${3}`).toBe("10.3");
-  });
-
-  it("handles deeply nested paths", () => {
-    const base = "1.2.3.4";
-    const index = 5;
-    const path = `${base}.${index}`;
-    expect(path).toBe("1.2.3.4.5");
-    expect(isReplyPath(path)).toBe(true);
-  });
-});
-
-describe("salt rotation behavior (conceptual)", () => {
-  it("hashAuthor with same salt produces same hash", () => {
-    const salt = "fixed-salt-for-testing";
-    const userId = "user123";
-    const hashes = Array.from({ length: 100 }, () => hashAuthor(salt, userId));
-    const uniqueHashes = new Set(hashes);
-    expect(uniqueHashes.size).toBe(1);
-  });
-
-  it("different users get different hashes with same salt", () => {
-    const salt = "fixed-salt";
-    const userIds = Array.from({ length: 100 }, (_, i) => `user${i}`);
-    const hashes = userIds.map((id) => hashAuthor(salt, id));
-    const uniqueHashes = new Set(hashes);
-    expect(uniqueHashes.size).toBe(100);
-  });
-
-  it("salt change produces completely different hashes for same user", () => {
-    const userId = "user123";
-    const hashes = Array.from({ length: 10 }, (_, i) =>
-      hashAuthor(`salt${i}`, userId),
-    );
-    const uniqueHashes = new Set(hashes);
-    expect(uniqueHashes.size).toBe(10);
-  });
-});
-
-describe("cooldown key format", () => {
-  const CooldownPrefix = "cooldown:";
-
-  it("generates consistent cooldown keys", () => {
-    const authorHash = "a".repeat(64);
-    const key = `${CooldownPrefix}${authorHash}`;
-    expect(key).toBe(`cooldown:${authorHash}`);
-  });
-
-  it("different author hashes have different cooldown keys", () => {
-    const key1 = `${CooldownPrefix}${"a".repeat(64)}`;
-    const key2 = `${CooldownPrefix}${"b".repeat(64)}`;
-    expect(key1).not.toBe(key2);
-  });
-});
-
-describe("ban key format", () => {
-  const BanPrefix = "ban:";
-
-  it("generates consistent ban keys", () => {
-    const authorHash = "a".repeat(64);
-    const key = `${BanPrefix}${authorHash}`;
-    expect(key).toBe(`ban:${authorHash}`);
-  });
-
-  it("keys ban records by author hash only", () => {
-    const key = `${BanPrefix}${"a".repeat(64)}`;
-    expect(key.startsWith("ban:")).toBe(true);
-    expect(key).not.toContain("guild");
-  });
-});
-
-describe("report key formats", () => {
-  const ReportedPrefix = "reported:";
-
-  it("confessionReportKey generates correct format", () => {
-    const key = `${ReportedPrefix}42`;
-    expect(key).toBe("reported:42");
-  });
-
-  it("replyReportKey generates correct format", () => {
-    const key = `${ReportedPrefix}reply:1.2.3`;
-    expect(key).toBe("reported:reply:1.2.3");
-  });
-
-  it("confession and reply report keys don't collide", () => {
-    const confessionKey = `${ReportedPrefix}42`;
-    const replyKey = `${ReportedPrefix}reply:42.1`;
-    expect(confessionKey).not.toBe(replyKey);
-  });
-});
-
-describe("reply index key format", () => {
-  const ReplyIndexPrefix = "r:";
-
-  it("generates correct reply storage key", () => {
-    const path = "1.2.3";
-    const key = `${ReplyIndexPrefix}${path}`;
-    expect(key).toBe("r:1.2.3");
-  });
-
-  it("different paths generate different keys", () => {
-    const key1 = `${ReplyIndexPrefix}1.1`;
-    const key2 = `${ReplyIndexPrefix}1.2`;
-    expect(key1).not.toBe(key2);
-  });
-});
-
-describe("kids counter key format", () => {
-  const KidsPrefix = "kids:";
-
-  it("generates correct counter key for top-level", () => {
-    const base = "5";
-    const key = `${KidsPrefix}${base}`;
-    expect(key).toBe("kids:5");
-  });
-
-  it("generates correct counter key for nested", () => {
-    const base = "5.2";
-    const key = `${KidsPrefix}${base}`;
-    expect(key).toBe("kids:5.2");
-  });
-});
-
-describe("dm opt-out key format", () => {
-  const DmOptPrefix = "dmopt:";
-
-  it("generates authorHash-keyed dm opt-out key without raw userId", () => {
+  it("dm opt-out key uses authorHash without raw userId", () => {
     const authorHash = hashAuthor("salt", "123456789012345678");
-    const key = `${DmOptPrefix}${authorHash}`;
+    const key = `dmopt:${authorHash}`;
     expect(key).toBe(`dmopt:${authorHash}`);
     expect(key).not.toContain("123456789012345678");
   });
@@ -304,46 +114,52 @@ describe("replyToken encryption and decryption", () => {
   });
 });
 
-describe("index key format", () => {
-  const IndexPrefix = "c:";
+describe("moderation and reply customIds stay within Discord 100-char limit", () => {
+  const sampleHash = "a".repeat(64);
+  const sampleSnowflake = "1345678901234567890";
 
-  it("generates correct confession index key", () => {
-    const number = 42;
-    const key = `${IndexPrefix}${number}`;
-    expect(key).toBe("c:42");
+  it("keeps reply button and modal customIds constant-length regardless of depth", () => {
+    expect(`${ReplyToButtonPrefix}:999999`.length).toBeLessThanOrEqual(100);
+    expect(`${ReportReplyButtonPrefix}:999999`.length).toBeLessThanOrEqual(100);
+    expect(
+      `${ReplyToModalPrefix}:999999:${sampleSnowflake}`.length,
+    ).toBeLessThanOrEqual(100);
   });
-});
 
-describe("meta key constant", () => {
-  const MetaKey = "meta";
-
-  it("is constant", () => {
-    expect(MetaKey).toBe("meta");
+  it("parses and validates ban/unban customIds", () => {
+    const banId = `${ModBanButtonPrefix}:${sampleHash}:42`;
+    const unbanId = `${ModUnbanButtonPrefix}:${sampleHash}:0`;
+    expect(banId.length).toBeLessThanOrEqual(100);
+    expect(unbanId.length).toBeLessThanOrEqual(100);
+    expect(parseModBanCustomId(banId)).toEqual({
+      action: "ban",
+      authorHash: sampleHash,
+      number: 42,
+    });
+    expect(parseModBanCustomId(unbanId)).toEqual({
+      action: "unban",
+      authorHash: sampleHash,
+      number: 0,
+    });
+    expect(parseModBanCustomId(`${ModBanButtonPrefix}:short:42`)).toBeNull();
+    expect(parseModBanCustomId(`${ModBanButtonPrefix}:${sampleHash}:-1`)).toBeNull();
   });
-});
 
-describe("SaltKey constant", () => {
-  const SaltKey = "salt";
-
-  it("is salt", () => {
-    expect(SaltKey).toBe("salt");
-  });
-});
-
-describe("CounterKey constant", () => {
-  const CounterKey = "counter";
-
-  it("is counter", () => {
-    expect(CounterKey).toBe("counter");
-  });
-});
-
-describe("ReportClaimKey format", () => {
-  const ReportClaimPrefix = "report-claim:";
-
-  it("generates correct report claim key", () => {
-    const key = "reported:42";
-    const claimKey = `${ReportClaimPrefix}${key}`;
-    expect(claimKey).toBe("report-claim:reported:42");
+  it("parses and validates delete confession/reply customIds", () => {
+    const delConf = `${ModDeleteConfessionPrefix}:42`;
+    const delReply = `${ModDeleteReplyPrefix}:42:${sampleSnowflake}`;
+    expect(delConf.length).toBeLessThanOrEqual(100);
+    expect(delReply.length).toBeLessThanOrEqual(100);
+    expect(parseModDeleteCustomId(delConf)).toEqual({
+      kind: "confession",
+      number: 42,
+    });
+    expect(parseModDeleteCustomId(delReply)).toEqual({
+      kind: "reply",
+      number: 42,
+      messageId: sampleSnowflake,
+    });
+    expect(parseModDeleteCustomId(`${ModDeleteConfessionPrefix}:0`)).toBeNull();
+    expect(parseModDeleteCustomId(`${ModDeleteReplyPrefix}:42:bad-id`)).toBeNull();
   });
 });
