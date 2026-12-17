@@ -42,9 +42,8 @@ export function requestCard(request: DragRequest): CardReply {
   return makeInfoCard(
     "Voice Drag Request",
     [
-      `${userMention(request.requesterId)} wants to be dragged into ${channelMention(request.channelId)}.`,
-      `Requested because ${userMention(request.targetUserId)} is in that channel.`,
-      `Anyone currently inside the channel can accept or decline. Expires ${formatTimestamp(new Date(request.expiresAt), "R")}.`,
+      `${userMention(request.targetUserId)}, ${userMention(request.requesterId)} wants to join you in ${channelMention(request.channelId)}.`,
+      `Accept to move them into this voice channel, or decline to dismiss. Expires ${formatTimestamp(new Date(request.expiresAt), "R")}.`,
     ],
     {
       footer: "Only the requester can cancel this request.",

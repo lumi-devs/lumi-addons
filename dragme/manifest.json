@@ -4,7 +4,7 @@
   "displayName": "Drag Me",
   "emoji": "🫳",
   "category": "Voice",
-  "description": "Voice drag requests: ask the people in a voice channel to pull you in, with one-click accept and decline.",
+  "description": "Configure a channel where users ping someone to request joining their voice channel, with one-click accept and decline.",
   "version": "2.0.0",
   "entry": "index.ts",
   "configKey": "dragme-config",
@@ -13,7 +13,7 @@
       "key": "requestChannelId",
       "label": "Request Channel",
       "type": "channel",
-      "description": "Text channel where drag request cards are posted",
+      "description": "Text channel where users ping someone to request joining their voice channel",
       "required": true,
       "channelTypes": [
         0

@@ -10,11 +10,13 @@ import {
   channelMention,
   type Interaction,
   PermissionFlagsBits,
+  userMention,
 } from "discord.js";
 import {
   claimPendingRequest,
   getPendingRequest,
   ModuleName,
+  saveTempAccess,
 } from "../data.js";
 import {
   acceptedCard,
@@ -136,11 +138,20 @@ async function handleButton(
     return;
   }
 
+  if (interaction.user.id !== request.targetUserId) {
+    await replyError(
+      interaction,
+      "Not Your Request",
+      `Only ${userMention(request.targetUserId)} can respond to this request.`,
+    );
+    return;
+  }
+
   if (!channel.members.has(interaction.user.id)) {
     await replyError(
       interaction,
       "Not Your Call",
-      `Only members currently in ${channelMention(channel.id)} can respond to this request.`,
+      `You need to be in ${channelMention(channel.id)} to respond to this request.`,
     );
     return;
   }
@@ -196,10 +207,30 @@ async function handleButton(
     return;
   }
 
-  const requesterPermissions = channel.permissionsFor(requester);
-  if (!requesterPermissions?.has(PermissionFlagsBits.Connect)) {
-    await editRequestCard(services, claimed, failedCard(claimed));
-    return;
+  const hasChannelAccess =
+    channel
+      .permissionsFor(requester)
+      ?.has([PermissionFlagsBits.ViewChannel, PermissionFlagsBits.Connect]) ??
+    false;
+
+  let grantedTempAccess = false;
+  if (!hasChannelAccess && permissions.has(PermissionFlagsBits.ManageRoles)) {
+    grantedTempAccess = await channel.permissionOverwrites
+      ?.edit(
+        requester.id,
+        { ViewChannel: true, Connect: true },
+        { reason: "Drag Me: temporary access to locked voice channel" },
+      )
+      .then(() => true)
+      .catch((error: unknown) => {
+        services.observability.logger.warn("dragme temp access grant failed", {
+          guildId: guild.id,
+          requesterId: requester.id,
+          channelId: channel.id,
+          error,
+        });
+        return false;
+      });
   }
 
   let moved = true;
@@ -213,6 +244,26 @@ async function handleButton(
       channelId: channel.id,
       error,
     });
+  }
+
+  if (moved && grantedTempAccess) {
+    await saveTempAccess(services, {
+      guildId: guild.id,
+      userId: requester.id,
+      channelId: channel.id,
+      grantedAt: Date.now(),
+    }).catch((error: unknown) => {
+      services.observability.logger.warn("dragme temp access save failed", {
+        guildId: guild.id,
+        requesterId: requester.id,
+        channelId: channel.id,
+        error,
+      });
+    });
+  } else if (!moved && grantedTempAccess) {
+    await channel.permissionOverwrites
+      ?.delete(requester.id, "Drag Me: move failed")
+      .catch(() => undefined);
   }
 
   await editRequestCard(

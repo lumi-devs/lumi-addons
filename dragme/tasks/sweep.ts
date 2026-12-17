@@ -5,10 +5,13 @@ import {
 } from "@lumi/module-kit";
 import {
   listPendingRequests,
+  listTempAccess,
   ModuleName,
+  revokeChannelOverwrite,
   SweepGraceMs,
   savePendingRequest,
   takePendingRequest,
+  takeTempAccess,
 } from "../data.js";
 import { editRequestCard, expiredCard } from "../ui.js";
 
@@ -24,7 +27,7 @@ export const expireSweepTask: TaskDefinition = {
       async () => {
         const now = Date.now();
 
-        for (const guildId of services.client.guilds.cache.keys()) {
+        for (const [guildId, guild] of services.client.guilds.cache) {
           if (!services.modules.isEnabled(guildId, ModuleName)) continue;
 
           const pending = await listPendingRequests(services, guildId).catch(
@@ -60,6 +63,45 @@ export const expireSweepTask: TaskDefinition = {
             } catch (error) {
               services.observability.logger.warn(
                 "dragme expiry sweep failed",
+                { guildId, error },
+              );
+            }
+          });
+
+          const tempAccess = await listTempAccess(services, guildId).catch(
+            (error) => {
+              services.observability.logger.warn(
+                "dragme temp access sweep failed",
+                { guildId, error },
+              );
+              return [];
+            },
+          );
+
+          await mapWithConcurrency(tempAccess, 5, async (access) => {
+            try {
+              const member =
+                guild.members.cache.get(access.userId) ??
+                (await guild.members.fetch(access.userId).catch(() => null));
+              if (member?.voice.channelId === access.channelId) return;
+
+              const taken = await takeTempAccess(
+                services,
+                guildId,
+                access.userId,
+                access.channelId,
+              );
+              if (!taken) return;
+
+              await revokeChannelOverwrite(
+                guild,
+                access.channelId,
+                access.userId,
+                services,
+              );
+            } catch (error) {
+              services.observability.logger.warn(
+                "dragme temp access sweep failed",
                 { guildId, error },
               );
             }
